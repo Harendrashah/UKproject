@@ -1,0 +1,15 @@
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    path("companies", views.create_company),
+    path("companies/<int:company_id>/periods", views.create_period),
+    path("accounts", views.accounts),
+    path("periods/<int:period_id>", views.period_detail),
+    path("periods/<int:period_id>/trial-balance", views.save_trial_balance),
+    path("periods/<int:period_id>/trial-balance/upload", views.upload_trial_balance),
+    path("periods/<int:period_id>/proceed", views.proceed),
+    path("tax/charge", views.tax_charge),
+    path("periods/<int:period_id>/tax-computation", views.tax_computation),
+    path("periods/<int:period_id>/opening-values", views.opening_values),
+]

@@ -1,0 +1,143 @@
+from decimal import Decimal
+from decimal import Decimal as D
+
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from rest_framework import status
+from rest_framework.decorators import api_view, parser_classes
+from rest_framework.parsers import JSONParser
+from rest_framework.response import Response
+
+from .calc import CalcError, compute_income_tax, money
+from .entries import TYPES, check_entries
+from .models import IncomeEntry, TaxYear, Taxpayer
+from .other_taxes import nic, payments_on_account, se_profit, student_loan
+from .rules import RulesNotLoaded
+from .serializers import TaxYearSerializer, TaxpayerSerializer
+
+
+@api_view(["GET", "POST"])
+def taxpayers(request):
+    if request.method == "GET":
+        return Response(TaxpayerSerializer(Taxpayer.objects.order_by("name"), many=True).data)
+    s = TaxpayerSerializer(data=request.data)
+    s.is_valid(raise_exception=True)
+    s.save()
+    return Response(s.data, status=status.HTTP_201_CREATED)
+
+
+@api_view(["GET", "POST"])
+def tax_years(request, taxpayer_id):
+    tp = get_object_or_404(Taxpayer, pk=taxpayer_id)
+    if request.method == "GET":
+        return Response({"taxpayer": TaxpayerSerializer(tp).data,
+                         "tax_years": TaxYearSerializer(tp.tax_years.all(), many=True).data})
+    s = TaxYearSerializer(data=request.data)
+    s.is_valid(raise_exception=True)
+    if tp.tax_years.filter(start_year=s.validated_data["start_year"]).exists():
+        return Response({"start_year": ["This taxpayer already has a record for that tax year."]}, status=400)
+    s.save(taxpayer=tp)
+    return Response(s.data, status=status.HTTP_201_CREATED)
+
+
+def _stored(v):
+    """Amount to store for a draft. Bad or absurd values are stored as 0 and reported by the checks."""
+    from filing.checks import AmountError, parse_amount
+    try:
+        d = parse_amount(v)
+    except AmountError:
+        return Decimal("0.00")
+    return d if abs(d) < Decimal("1e12") else Decimal("0.00")
+
+
+def _entry_rows(ty):
+    return [{"type": e.type, "description": e.description, "amount": str(e.amount), "tax_deducted": str(e.tax_deducted)}
+            for e in ty.entries.all()]
+
+
+@api_view(["GET", "PATCH"])
+@parser_classes([JSONParser])
+def tax_year_detail(request, tax_year_id):
+    ty = get_object_or_404(TaxYear, pk=tax_year_id)
+    if request.method == "PATCH":
+        allowed = {k: v for k, v in request.data.items() if k in
+("student_loan_plan", "postgraduate_loan", "use_trading_allowance", "payments_on_account_made",
+                    "blind_person", "marriage_allowance")}
+        s = TaxYearSerializer(ty, data=allowed, partial=True)
+        s.is_valid(raise_exception=True)
+        s.save()
+        ty.refresh_from_db()
+    rows = _entry_rows(ty)
+    issues, _ = check_entries(rows)
+    return Response({
+        "tax_year": TaxYearSerializer(ty).data, "taxpayer": TaxpayerSerializer(ty.taxpayer).data,
+        "entries": rows, "issues": [i.as_dict() for i in issues],
+        "types": [{"value": k, "label": v[0], "tax_deductible": v[2]} for k, v in TYPES.items()],
+    })
+
+
+@api_view(["PUT"])
+@parser_classes([JSONParser])
+def save_data(request, tax_year_id):
+    """DI.1 / DI.16: save what is filled in on screen as a draft; checks run on the saved data."""
+    ty = get_object_or_404(TaxYear, pk=tax_year_id)
+    rows = request.data.get("entries")
+    if not isinstance(rows, list):
+        return Response({"detail": "'entries' must be a list."}, status=400)
+    issues, _ = check_entries(rows)
+    with transaction.atomic():
+        ty.entries.all().delete()
+        for i, r in enumerate(rows):
+            IncomeEntry.objects.create(
+                tax_year=ty, type=str(r.get("type") or ""), description=str(r.get("description") or "")[:200],
+                amount=_stored(r.get("amount")), tax_deducted=_stored(r.get("tax_deducted")), position=i)
+        ty.status = TaxYear.Status.NEEDS_ATTENTION if issues else TaxYear.Status.DRAFT
+        ty.save(update_fields=["status"])
+    return Response({"saved": True, "issues": [i.as_dict() for i in issues]})
+
+
+@api_view(["POST"])
+def calculate(request, tax_year_id):
+    ty = get_object_or_404(TaxYear, pk=tax_year_id)
+    if ty.mtd_in_scope:   # SA100 is blocked where HMRC requires the Making Tax Digital final declaration
+        return Response({"detail": f"This taxpayer is in Making Tax Digital for Income Tax for {ty.label}. "
+                                   "An SA100 cannot be filed for that year; the final declaration route applies."}, status=422)
+    rows = _entry_rows(ty)
+    issues, totals = check_entries(rows)
+    if issues:
+        return Response({"detail": "Fix the entries first.", "issues": [i.as_dict() for i in issues]}, status=422)
+    try:
+        se = None
+        ns = totals["non_savings"]
+        if totals["se_turnover"] or totals["se_expenses"] or ty.use_trading_allowance:
+            if ty.start_year == 2023:
+                raise CalcError("Self-employment for 2023-24 is blocked: it is the basis period reform transition year "
+                                "(profits may be adjusted for overlap). Not supported yet.")
+            profit, se = se_profit(totals["se_turnover"], totals["se_expenses"], ty.use_trading_allowance)
+            ns = ns + profit
+        # Gift Aid and relief-at-source pension payments are made net of 20% basic rate tax; gross = net / 0.8
+        gross_relief = money((totals["gift_aid_net"] + totals["pension_net"]) / D("0.8"))
+        res = compute_income_tax(ty.start_year, ty.region, ns, totals["savings"], totals["dividends"], totals["tax_paid"], gross_relief,
+                                 ty.blind_person, ty.marriage_allowance)
+        out = res.as_dict()
+        total_income = ns + totals["savings"] + totals["dividends"]
+        n = nic(ty.start_year, se["profit"] if se else D("0"))
+        sl = student_loan(ty.start_year, total_income, ty.student_loan_plan, ty.postgraduate_loan, totals["student_loan_paye"])
+        poa = payments_on_account(ty.start_year, res.total_tax, n["class4"], totals["tax_paid"])
+    except (CalcError, RulesNotLoaded) as e:
+        return Response({"detail": str(e)}, status=422)
+    it_balance = res.total_tax - res.tax_paid
+    sl_due = sl["total"] - sl["already_deducted"]
+    already_poa = ty.payments_on_account_made
+    total_due = it_balance + n["class4"] + n["class2"] + sl_due
+    out["gross_relief"] = str(gross_relief)
+    out["self_employment"] = ({k: str(v) if isinstance(v, D) else v for k, v in se.items()} if se else None)
+    out["nic"] = {"class4": str(n["class4"]), "class2": str(n["class2"]), "notes": n["notes"]}
+    out["student_loan"] = {"total": str(sl["total"]), "already_deducted": str(sl["already_deducted"]),
+                           "balance": str(money(sl_due)), "notes": sl["notes"],
+                           "lines": [{k: str(v) for k, v in l.items()} for l in sl["lines"]]}
+    out["total_liability"] = str(money(total_due))
+    out["payments_on_account_made"] = str(already_poa)
+    out["balancing_payment"] = str(money(total_due - already_poa))
+    out["next_year_poa"] = {k: (str(v) if isinstance(v, D) else v) for k, v in poa.items()}
+    return Response(out)

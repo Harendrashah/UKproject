@@ -1,0 +1,63 @@
+from django.db import models
+
+
+class Taxpayer(models.Model):
+    class Marital(models.TextChoices):
+        SINGLE = "single"
+        MARRIED = "married"
+        CIVIL_PARTNER = "civil_partner"
+        OTHER = "other"
+
+    name = models.CharField(max_length=200)
+    date_of_birth = models.DateField()
+    address = models.TextField()
+    utr = models.CharField(max_length=10)
+    nino = models.CharField(max_length=9)
+    marital_status = models.CharField(max_length=14, choices=Marital.choices, default=Marital.SINGLE)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["nino"], name="unique_nino")]
+
+
+class TaxYear(models.Model):
+    class Region(models.TextChoices):
+        ENGLAND_NI = "england_ni", "England or Northern Ireland"
+        WALES = "wales", "Wales"
+        SCOTLAND = "scotland", "Scotland"
+
+    class Status(models.TextChoices):
+        DRAFT = "draft"
+        NEEDS_ATTENTION = "needs_attention"
+
+    taxpayer = models.ForeignKey(Taxpayer, on_delete=models.CASCADE, related_name="tax_years")
+    start_year = models.PositiveSmallIntegerField()          # 2025 means 6 April 2025 to 5 April 2026
+    region = models.CharField(max_length=12, choices=Region.choices, default=Region.ENGLAND_NI)
+    mtd_in_scope = models.BooleanField(default=False)        # TP.3: in Making Tax Digital for this year
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.DRAFT)
+    student_loan_plan = models.CharField(max_length=8, default="none")        # none | plan1 | plan2 | plan4
+    postgraduate_loan = models.BooleanField(default=False)
+    use_trading_allowance = models.BooleanField(default=False)
+    payments_on_account_made = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    blind_person = models.BooleanField(default=False)
+    marriage_allowance = models.CharField(max_length=8, default="none")   # none | giver | receiver
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["taxpayer", "start_year"], name="one_record_per_year")]
+        ordering = ["-start_year"]
+
+    @property
+    def label(self):
+        return f"{self.start_year}-{str(self.start_year + 1)[2:]}"
+
+
+class IncomeEntry(models.Model):
+    tax_year = models.ForeignKey(TaxYear, on_delete=models.CASCADE, related_name="entries")
+    type = models.CharField(max_length=24)
+    description = models.CharField(max_length=200, blank=True)
+    amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    tax_deducted = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
