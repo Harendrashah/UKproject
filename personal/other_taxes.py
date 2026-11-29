@@ -84,3 +84,66 @@ def payments_on_account(start_year, income_tax, class4, deducted_at_source):
                 "dates": [due1.isoformat(), due2.isoformat()]}
     return {"due": True, "reason": None, "relevant_amount": money(relevant), "each": money(relevant / 2),
             "dates": [due1.isoformat(), due2.isoformat()]}
+
+
+def hicbc(start_year, adjusted_net_income, child_benefit):
+    """High Income Child Benefit Charge. The user enters the Child Benefit actually received in the tax year,
+    so no weekly rates are needed. Percentage is rounded down to a whole number, capped at 100%."""
+    if child_benefit < 0:
+        raise CalcError("Child Benefit cannot be negative.")
+    threshold, step = R.hicbc_for(start_year)
+    if child_benefit == 0 or adjusted_net_income <= threshold:
+        return {"charge": D("0.00"), "percentage": 0, "threshold": threshold, "adjusted_net_income": adjusted_net_income,
+                "child_benefit": child_benefit, "notes": []}
+    pct = int(min(D("100"), ((adjusted_net_income - threshold) / step).to_integral_value(rounding="ROUND_FLOOR")))
+    charge = money(child_benefit * D(pct) / 100)
+    return {"charge": charge, "percentage": pct, "threshold": threshold, "adjusted_net_income": adjusted_net_income,
+            "child_benefit": child_benefit,
+            "notes": ["REVIEW: HICBC percentage rounded down to a whole number; confirm rounding of the charge against HMRC's calculation specification. "
+                      "Which partner has the higher income, and any opt-out, are not checked."]}
+
+
+def cgt(start_year, taxable_income, basic_limit, gains, losses):
+    """Capital Gains Tax on total gains. Not supported: Business Asset Disposal Relief, losses brought forward, carried-back losses.
+    taxable_income = income after the personal allowance. Gains sit on top of it; only the unused basic rate band is taxed at the lower rate."""
+    if gains < 0 or losses < 0:
+        raise CalcError("Capital gains and losses cannot be negative.")
+    if gains == 0 and losses == 0:
+        return {"tax": D("0.00"), "gains": gains, "losses": losses, "net_gain": D("0.00"), "exempt_used": D("0.00"),
+                "taxable_gain": D("0.00"), "at_lower": D("0.00"), "at_higher": D("0.00"), "lower_rate": D("0"), "higher_rate": D("0"),
+                "loss_carried_forward": D("0.00"), "notes": []}
+    rules = R.cgt_for(start_year)
+    net = max(D("0"), gains - losses)
+    carried = max(D("0"), losses - gains)
+    exempt_used = min(net, rules["exempt"])
+    taxable = net - exempt_used
+    room = max(D("0"), basic_limit - taxable_income)
+    at_lower = min(taxable, room)
+    at_higher = taxable - at_lower
+    tax = money(at_lower * rules["lower"] + at_higher * rules["higher"])
+    notes = ["REVIEW: Capital Gains Tax basic rate band (gains stacked on top of taxable income) and rounding to be confirmed against HMRC's "
+             "calculation specification. Business Asset Disposal Relief, losses brought forward and 60-day property reporting are not handled."]
+    if carried:
+        notes.append(f"Losses of £{carried:,.2f} are more than the gains and can be carried forward (not saved yet).")
+    return {"tax": tax, "gains": gains, "losses": losses, "net_gain": net, "exempt_used": exempt_used, "taxable_gain": taxable,
+            "at_lower": at_lower, "at_higher": at_higher, "lower_rate": rules["lower"], "higher_rate": rules["higher"],
+            "loss_carried_forward": carried, "notes": notes}
+
+
+def property_profit(income, expenses, use_allowance):
+    """UK property profit. Property allowance replaces expenses (partial relief), cannot create a loss.
+    Blocked: property losses, finance costs / mortgage interest relief, rent-a-room, jointly owned shares, premiums."""
+    if income < 0 or expenses < 0:
+        raise CalcError("Property amounts cannot be negative.")
+    pa = R.PROPERTY_ALLOWANCE
+    if use_allowance:
+        if expenses:
+            raise CalcError("The property allowance replaces expenses. Remove the property expenses or do not claim the allowance.")
+        allowance = min(pa, income)
+        profit = income - allowance
+        return profit, {"income": income, "expenses": D("0"), "allowance": allowance, "profit": profit,
+                        "method": "full relief" if income <= pa else "partial relief"}
+    if expenses > income:
+        raise CalcError("Property expenses are more than property income. Property loss relief is not supported yet, so this case is blocked.")
+    return income - expenses, {"income": income, "expenses": expenses, "allowance": D("0"), "profit": income - expenses,
+                               "method": "actual expenses"}

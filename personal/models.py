@@ -39,6 +39,7 @@ class TaxYear(models.Model):
     postgraduate_loan = models.BooleanField(default=False)
     use_trading_allowance = models.BooleanField(default=False)
     payments_on_account_made = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    use_property_allowance = models.BooleanField(default=False)
     blind_person = models.BooleanField(default=False)
     marriage_allowance = models.CharField(max_length=8, default="none")   # none | giver | receiver
 

@@ -129,3 +129,37 @@ def blind_allowance_for(start_year):
         return BLIND_PERSONS_ALLOWANCE[start_year]
     except KeyError:
         raise RulesNotLoaded(f"Blind Person's Allowance for {start_year}-{str(start_year + 1)[2:]} is not loaded yet.")
+
+
+# ---- High Income Child Benefit Charge (HICBC) ----
+# Verified on gov.uk "High Income Child Benefit Charge" (29 Nov 2026): threshold £50,000 and 1% per £100 up to 2023-24;
+# £60,000 and 1% per £200 from 2024-25 (100% at £80,000). Uses adjusted net income.
+HICBC = {2023: (D("50000"), D("100")), 2024: (D("60000"), D("200")), 2025: (D("60000"), D("200"))}
+
+
+def hicbc_for(start_year):
+    try:
+        return HICBC[start_year]
+    except KeyError:
+        raise RulesNotLoaded(f"Child Benefit charge rules for {start_year}-{str(start_year + 1)[2:]} are not loaded yet.")
+
+
+# ---- Capital Gains Tax ----
+# Verified on gov.uk "Capital Gains Tax rates and allowances" (29 Nov 2026): annual exempt amount £6,000 (2023-24), £3,000 (2024-25, 2025-26);
+# 2025-26 rates 18% and 24% on all assets (residential property no longer separate since 30 Oct 2024).
+# Only 2025-26 is loaded: 2024-25 has two rate periods split at 30 Oct 2024, and 2023-24 rates were not on the page.
+CGT = {2025: {"exempt": D("3000"), "lower": D("0.18"), "higher": D("0.24")}}
+
+
+def cgt_for(start_year):
+    try:
+        return CGT[start_year]
+    except KeyError:
+        raise RulesNotLoaded(f"Capital Gains Tax for {start_year}-{str(start_year + 1)[2:]} is not supported yet "
+                             "(2024-25 has two rate periods and 2023-24 rates are not loaded), so this case is blocked.")
+    
+
+# ---- Property income ----
+# Verified on gov.uk "Tax-free allowances on property and trading income" (29 Nov 2026): £1,000 property allowance,
+# separate from the trading allowance; partial relief cannot create a loss. No change to the amount is announced on that page.
+PROPERTY_ALLOWANCE = D("1000")

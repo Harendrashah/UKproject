@@ -14,7 +14,9 @@ from .models import IncomeEntry, TaxYear, Taxpayer
 from .other_taxes import nic, payments_on_account, se_profit, student_loan
 from .rules import RulesNotLoaded
 from .serializers import TaxYearSerializer, TaxpayerSerializer
-
+from .other_taxes import hicbc, nic, payments_on_account, se_profit, student_loan
+from .other_taxes import cgt, hicbc, nic, payments_on_account, se_profit, student_loan
+from .other_taxes import cgt, hicbc, nic, payments_on_account, property_profit, se_profit, student_loan
 
 @api_view(["GET", "POST"])
 def taxpayers(request):
@@ -62,7 +64,7 @@ def tax_year_detail(request, tax_year_id):
     if request.method == "PATCH":
         allowed = {k: v for k, v in request.data.items() if k in
 ("student_loan_plan", "postgraduate_loan", "use_trading_allowance", "payments_on_account_made",
-                    "blind_person", "marriage_allowance")}
+                    "blind_person", "marriage_allowance", "use_property_allowance")}
         s = TaxYearSerializer(ty, data=allowed, partial=True)
         s.is_valid(raise_exception=True)
         s.save()
@@ -115,6 +117,10 @@ def calculate(request, tax_year_id):
                                 "(profits may be adjusted for overlap). Not supported yet.")
             profit, se = se_profit(totals["se_turnover"], totals["se_expenses"], ty.use_trading_allowance)
             ns = ns + profit
+        prop = None
+        if totals["prop_income"] or totals["prop_expenses"] or ty.use_property_allowance:
+            pprofit, prop = property_profit(totals["prop_income"], totals["prop_expenses"], ty.use_property_allowance)
+            ns = ns + pprofit
         # Gift Aid and relief-at-source pension payments are made net of 20% basic rate tax; gross = net / 0.8
         gross_relief = money((totals["gift_aid_net"] + totals["pension_net"]) / D("0.8"))
         res = compute_income_tax(ty.start_year, ty.region, ns, totals["savings"], totals["dividends"], totals["tax_paid"], gross_relief,
@@ -123,19 +129,28 @@ def calculate(request, tax_year_id):
         total_income = ns + totals["savings"] + totals["dividends"]
         n = nic(ty.start_year, se["profit"] if se else D("0"))
         sl = student_loan(ty.start_year, total_income, ty.student_loan_plan, ty.postgraduate_loan, totals["student_loan_paye"])
+        ani = max(D("0"), total_income - gross_relief)
+        hc = hicbc(ty.start_year, ani, totals["child_benefit"])
+        from .rules import rules_for
+        cg = cgt(ty.start_year, res.taxable["total"], rules_for(ty.start_year).basic_limit + gross_relief,
+                 totals["cgt_gains"], totals["cgt_losses"])
         poa = payments_on_account(ty.start_year, res.total_tax, n["class4"], totals["tax_paid"])
     except (CalcError, RulesNotLoaded) as e:
         return Response({"detail": str(e)}, status=422)
     it_balance = res.total_tax - res.tax_paid
     sl_due = sl["total"] - sl["already_deducted"]
     already_poa = ty.payments_on_account_made
-    total_due = it_balance + n["class4"] + n["class2"] + sl_due
+    total_due = it_balance + n["class4"] + n["class2"] + sl_due + hc["charge"] + cg["tax"]
+    out["property"] = ({k: str(v) if isinstance(v, D) else v for k, v in prop.items()} if prop else None)
     out["gross_relief"] = str(gross_relief)
     out["self_employment"] = ({k: str(v) if isinstance(v, D) else v for k, v in se.items()} if se else None)
     out["nic"] = {"class4": str(n["class4"]), "class2": str(n["class2"]), "notes": n["notes"]}
     out["student_loan"] = {"total": str(sl["total"]), "already_deducted": str(sl["already_deducted"]),
                            "balance": str(money(sl_due)), "notes": sl["notes"],
                            "lines": [{k: str(v) for k, v in l.items()} for l in sl["lines"]]}
+    out["hicbc"] = {"charge": str(hc["charge"]), "percentage": hc["percentage"], "child_benefit": str(hc["child_benefit"]),
+                    "adjusted_net_income": str(money(hc["adjusted_net_income"])), "threshold": str(hc["threshold"]), "notes": hc["notes"]}
+    out["cgt"] = {k: (str(v) if isinstance(v, D) else v) for k, v in cg.items()}
     out["total_liability"] = str(money(total_due))
     out["payments_on_account_made"] = str(already_poa)
     out["balancing_payment"] = str(money(total_due - already_poa))

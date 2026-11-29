@@ -14,7 +14,7 @@ const calcError = ref(null)
 const result = ref(null)
 const regionName = { england_ni: 'England / Northern Ireland', wales: 'Wales', scotland: 'Scotland' }
 const bandName = b => b.replace(/_/g, ' ')
-const settings = reactive({ student_loan_plan: 'none', postgraduate_loan: false, use_trading_allowance: false, payments_on_account_made: '', blind_person: false, marriage_allowance: 'none' })
+const settings = reactive({ student_loan_plan: 'none', postgraduate_loan: false, use_trading_allowance: false, payments_on_account_made: '', blind_person: false, marriage_allowance: 'none', use_property_allowance: false })
 const setMsg = ref(null)
 async function saveSettings() {
   setMsg.value = null
@@ -37,7 +37,7 @@ async function load() {
   const r = await api(`/tax-years/${id}`)
   if (!r.ok) { loadError.value = errText(r.data); return }
   detail.value = r.data; types.value = r.data.types
-  Object.assign(settings, { student_loan_plan: r.data.tax_year.student_loan_plan, postgraduate_loan: r.data.tax_year.postgraduate_loan, use_trading_allowance: r.data.tax_year.use_trading_allowance, blind_person: r.data.tax_year.blind_person, marriage_allowance: r.data.tax_year.marriage_allowance, payments_on_account_made: r.data.tax_year.payments_on_account_made === '0.00' ? '' : r.data.tax_year.payments_on_account_made })
+  Object.assign(settings, { student_loan_plan: r.data.tax_year.student_loan_plan, postgraduate_loan: r.data.tax_year.postgraduate_loan, use_trading_allowance: r.data.tax_year.use_trading_allowance, blind_person: r.data.tax_year.blind_person, marriage_allowance: r.data.tax_year.marriage_allowance, use_property_allowance: r.data.tax_year.use_property_allowance, payments_on_account_made: r.data.tax_year.payments_on_account_made === '0.00' ? '' : r.data.tax_year.payments_on_account_made })
   rows.value = r.data.entries.map(e => ({ ...e, amount: e.amount === '0.00' ? '' : e.amount, tax_deducted: e.tax_deducted === '0.00' ? '' : e.tax_deducted }))
   if (!rows.value.length) addRow()
   issues.value = r.data.issues
@@ -53,8 +53,8 @@ const totals = computed(() => {
   rows.value.forEach((r, i) => {
     const a = toPence(r.amount), t = toPence(r.tax_deducted)
     if (a === null || t === null) { bad.add(i); return }
-    if (['gift_aid', 'pension_relief_at_source', 'student_loan_paye'].includes(r.type)) { paid += t; return }   // not income
-    income += (r.type === 'employment_expenses' || r.type === 'self_employment_expenses') ? -a : a
+    if (['gift_aid', 'pension_relief_at_source', 'student_loan_paye', 'child_benefit', 'capital_gains', 'capital_losses'].includes(r.type)) { paid += t; return }   // not income
+    income += (r.type === 'employment_expenses' || r.type === 'self_employment_expenses' || r.type === 'property_expenses') ? -a : a
     paid += t
   })
   return { income, paid, bad }
@@ -140,6 +140,8 @@ onMounted(load)
           <input class="num" inputmode="decimal" v-model="settings.payments_on_account_made" placeholder="0.00"></div>
         <div><label>Blind Person's Allowance?</label>
           <select v-model="settings.blind_person"><option :value="false">No</option><option :value="true">Yes</option></select></div>
+        <div><label>Claim property allowance?</label>
+          <select v-model="settings.use_property_allowance"><option :value="false">No</option><option :value="true">Yes</option></select></div>
         <div><label>Marriage Allowance</label>
           <select v-model="settings.marriage_allowance"><option value="none">Not claimed</option><option value="giver">I give (transfer £1,260)</option><option value="receiver">I receive (tax reduction)</option></select></div>
         </div>
@@ -149,7 +151,7 @@ onMounted(load)
 
     <div class="card">
       <h2>3. Tax calculation</h2>
-      <p class="small muted" style="margin-top:0">Income tax (with Gift Aid and pension relief), Class 4 / Class 2 National Insurance, student loan and next year's payments on account. Capital gains and property come in later steps.</p>
+      <p class="small muted" style="margin-top:0">Income tax (with Gift Aid and pension relief), Class 4 / Class 2 National Insurance, student loan, Child Benefit charge, Capital Gains Tax (2025-26), UK property income and next year's payments on account.</p>
       <div class="row"><button class="primary" :disabled="calcLoading || dirty || detail.tax_year.mtd_in_scope" @click="calculate">{{ calcLoading ? 'Calculating…' : 'Calculate tax' }}</button>
         <span v-if="dirty" class="small muted">Save first.</span></div>
       <div v-if="calcError" class="msg bad">{{ calcError.text }}<ul v-if="calcError.issues.length"><li v-for="(i, k) in calcError.issues" :key="k">{{ i.message }}</li></ul></div>
@@ -193,6 +195,16 @@ onMounted(load)
             <tr><td><b>Taxable profit</b></td><td class="r"><b>{{ gbp(result.self_employment.profit) }}</b></td></tr>
           </tbody></table>
         </template>
+        <template v-if="result.property">
+          <h2 style="margin-top:20px">UK property</h2>
+          <table><tbody>
+            <tr><td>Rental income</td><td class="r">{{ gbp(result.property.income) }}</td></tr>
+            <tr><td>Expenses</td><td class="r">− {{ gbp(result.property.expenses) }}</td></tr>
+            <tr><td>Property allowance ({{ result.property.method }})</td><td class="r">− {{ gbp(result.property.allowance) }}</td></tr>
+            <tr><td><b>Taxable property profit</b></td><td class="r"><b>{{ gbp(result.property.profit) }}</b></td></tr>
+          </tbody></table>
+          <p class="small muted">Mortgage interest relief (finance cost tax reduction), rent-a-room and jointly owned property are not calculated here.</p>
+        </template>
         <h2 style="margin-top:20px">Everything you owe for {{ result.tax_year }}</h2>
         <table><tbody>
           <tr><td>Income tax (after tax already paid)</td><td class="r">{{ gbp(result.balance) }}</td></tr>
@@ -200,6 +212,8 @@ onMounted(load)
           <tr><td>Class 2 National Insurance</td><td class="r">{{ gbp(result.nic.class2) }}</td></tr>
           <tr v-for="l in result.student_loan.lines" :key="l.plan"><td>Student loan {{ l.plan }} ({{ Math.round(l.rate * 100) }}% over {{ gbp(l.threshold) }})</td><td class="r">{{ gbp(l.repayment) }}</td></tr>
           <tr v-if="Number(result.student_loan.already_deducted)"><td class="muted">Student loan already deducted by employer</td><td class="r">− {{ gbp(result.student_loan.already_deducted) }}</td></tr>
+          <tr v-if="Number(result.hicbc.charge)"><td>High Income Child Benefit Charge ({{ result.hicbc.percentage }}% of {{ gbp(result.hicbc.child_benefit) }}, adjusted net income {{ gbp(result.hicbc.adjusted_net_income) }})</td><td class="r">{{ gbp(result.hicbc.charge) }}</td></tr>    
+          <tr v-if="Number(result.cgt.tax)"><td>Capital Gains Tax (taxable gain {{ gbp(result.cgt.taxable_gain) }}: {{ gbp(result.cgt.at_lower) }} at {{ Math.round(result.cgt.lower_rate * 100) }}%, {{ gbp(result.cgt.at_higher) }} at {{ Math.round(result.cgt.higher_rate * 100) }}%, after exempt amount {{ gbp(result.cgt.exempt_used) }})</td><td class="r">{{ gbp(result.cgt.tax) }}</td></tr>
           <tr><td><b>Total liability</b></td><td class="r"><b>{{ gbp(result.total_liability) }}</b></td></tr>
           <tr><td class="muted">Payments on account already made</td><td class="r">− {{ gbp(result.payments_on_account_made) }}</td></tr>
           <tr><td><b>Balancing payment</b></td><td class="r"><b>{{ gbp(result.balancing_payment) }}</b></td></tr>
@@ -208,8 +222,8 @@ onMounted(load)
           <template v-if="result.next_year_poa.due">Next year's payments on account: <b>{{ gbp(result.next_year_poa.each) }}</b> on {{ result.next_year_poa.dates[0] }} and {{ gbp(result.next_year_poa.each) }} on {{ result.next_year_poa.dates[1] }}.</template>
           <template v-else>No payments on account needed. {{ result.next_year_poa.reason }}</template>
         </div>
-        <div v-for="n in [...result.notes, ...result.nic.notes, ...result.student_loan.notes]" :key="n" class="msg warn small">{{ n }}</div>
-      </div>
+        <div v-for="n in [...result.notes, ...result.nic.notes, ...result.student_loan.notes, ...result.hicbc.notes, ...result.cgt.notes]" :key="n" class="msg warn small">{{ n }}</div>
+        </div>
     </div>
   </template>
 </template>
