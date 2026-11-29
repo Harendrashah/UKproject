@@ -148,6 +148,18 @@ async function calculate() {
   if (r.ok) taxResult.value = r.data
   else taxError.value = { text: r.data.detail || errText(r.data), issues: r.data.issues || [] }
 }
+
+// ---- accounts ----
+const acc = ref(null)
+const accError = ref('')
+const accLoading = ref(false)
+async function produceAccounts() {
+  accLoading.value = true; accError.value = ''; acc.value = null
+  const r = await api(`/periods/${pid}/accounts`)
+  accLoading.value = false
+  if (r.ok) acc.value = r.data
+  else accError.value = r.data.detail || errText(r.data)
+}
 const statusChip = s => ({ processing: 'ok', needs_attention: 'bad' }[s] || '')
 onMounted(load)
 </script>
@@ -246,7 +258,7 @@ onMounted(load)
       </div>
       <div v-if="tax.mode === 'total'" class="grid"><div><label>Total capital allowances £</label><input class="num" v-model="tax.total"></div></div>
       <template v-if="tax.mode === 'pools'">
-              <div class="row" style="margin-bottom:10px"><button @click="fillOpening">Fill opening values from previous year</button></div>
+        <div class="row" style="margin-bottom:10px"><button @click="fillOpening">Fill opening values from previous year</button></div>
         <div v-if="openingMsg" class="msg" :class="openingMsg.kind">{{ openingMsg.text }}</div>
         <div class="grid">
           <div><label>Main pool opening value £</label><input class="num" v-model="tax.opening_main" placeholder="0.00"></div>
@@ -309,7 +321,7 @@ onMounted(load)
           <template v-else>
             <p class="small muted" style="margin:0">{{ taxResult.ct600.form }} · {{ taxResult.ct600.period.start }} to {{ taxResult.ct600.period.end }}</p>
             <table><thead><tr><th style="width:70px">Box</th><th>Label</th><th class="r">£</th></tr></thead>
-              <tbody><tr v-for="b in taxResult.ct600.boxes" :key="b.box"><td>{{ b.box }}</td><td>{{ b.label }}</td><td class="r">{{ gbp(b.value) }}</td></tr></tbody></table>
+              <tbody><tr v-for="(b, k) in taxResult.ct600.boxes" :key="k"><td>{{ b.box ?? '–' }}</td><td>{{ b.label }}</td><td class="r">{{ b.kind === 'money' ? gbp(b.value) : b.value }}</td></tr></tbody></table>
             <div v-for="n in taxResult.ct600.flags" :key="n" class="msg warn small">{{ n }}</div>
           </template>
         </div>
@@ -340,6 +352,35 @@ onMounted(load)
 
         <div v-for="f in [...taxResult.bridge.flags, ...(taxResult.capital_allowances_schedule?.flags || []), ...taxResult.computations.flatMap(c => c.flags)]" :key="f" class="msg warn small">{{ f }}</div>
       </div>
+    </div>
+
+    <!-- 4. ACCOUNTS -->
+    <div class="card">
+      <h2>4. Accounts (FRS 105)</h2>
+      <div class="row">
+        <button class="primary" :disabled="accLoading || dirty || !detail.version" @click="produceAccounts">{{ accLoading ? 'Preparing…' : 'Produce accounts' }}</button>
+        <span v-if="dirty" class="small muted">Save the trial balance first.</span>
+      </div>
+      <div v-if="accError" class="msg bad">{{ accError }}</div>
+      <template v-if="acc">
+        <p class="small muted">{{ acc.period.start }} to {{ acc.period.end }} · trial balance v{{ acc.trial_balance_version }}</p>
+        <h3>Profit and loss account</h3>
+        <table><thead><tr><th></th><th class="r">This year</th><th v-if="acc.pl[0].prior !== null" class="r">Last year</th></tr></thead>
+          <tbody>
+            <tr v-for="x in acc.pl" :key="x.key"><td>{{ x.label }}</td><td class="r">{{ gbp(x.amount) }}</td><td v-if="x.prior !== null" class="r">{{ gbp(x.prior) }}</td></tr>
+            <tr><td><b>Profit or loss for the year</b></td><td class="r"><b>{{ gbp(acc.totals.profit) }}</b></td><td v-if="acc.prior_totals" class="r"></td></tr>
+          </tbody></table>
+        <h3>Balance sheet</h3>
+        <table><thead><tr><th></th><th class="r">This year</th><th v-if="acc.bs[0].prior !== null" class="r">Last year</th></tr></thead>
+          <tbody>
+            <tr v-for="x in acc.bs" :key="x.key"><td>{{ x.label }}</td><td class="r">{{ gbp(x.amount) }}</td><td v-if="x.prior !== null" class="r">{{ gbp(x.prior) }}</td></tr>
+            <tr><td class="muted">Net current assets</td><td class="r">{{ gbp(acc.totals.net_current_assets) }}</td><td v-if="acc.prior_totals" class="r">{{ gbp(acc.prior_totals.net_current_assets) }}</td></tr>
+            <tr><td class="muted">Total assets less current liabilities</td><td class="r">{{ gbp(acc.totals.total_assets_less_current_liabilities) }}</td><td v-if="acc.prior_totals" class="r">{{ gbp(acc.prior_totals.total_assets_less_current_liabilities) }}</td></tr>
+            <tr><td><b>Net assets</b></td><td class="r"><b>{{ gbp(acc.totals.net_assets) }}</b></td><td v-if="acc.prior_totals" class="r"><b>{{ gbp(acc.prior_totals.net_assets) }}</b></td></tr>
+            <tr><td><b>Capital and reserves (incl. this year's result)</b></td><td class="r"><b>{{ gbp(acc.totals.capital_and_reserves) }}</b></td><td v-if="acc.prior_totals" class="r"></td></tr>
+          </tbody></table>
+        <div v-for="f in acc.flags" :key="f" class="msg warn small">{{ f }}</div>
+      </template>
     </div>
   </template>
 </template>

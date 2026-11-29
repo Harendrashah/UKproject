@@ -103,7 +103,7 @@ def hicbc(start_year, adjusted_net_income, child_benefit):
                       "Which partner has the higher income, and any opt-out, are not checked."]}
 
 
-def cgt(start_year, taxable_income, basic_limit, gains, losses):
+def cgt(start_year, taxable_income, basic_limit, gains, losses, all_after_30_oct=False):
     """Capital Gains Tax on total gains. Not supported: Business Asset Disposal Relief, losses brought forward, carried-back losses.
     taxable_income = income after the personal allowance. Gains sit on top of it; only the unused basic rate band is taxed at the lower rate."""
     if gains < 0 or losses < 0:
@@ -112,7 +112,7 @@ def cgt(start_year, taxable_income, basic_limit, gains, losses):
         return {"tax": D("0.00"), "gains": gains, "losses": losses, "net_gain": D("0.00"), "exempt_used": D("0.00"),
                 "taxable_gain": D("0.00"), "at_lower": D("0.00"), "at_higher": D("0.00"), "lower_rate": D("0"), "higher_rate": D("0"),
                 "loss_carried_forward": D("0.00"), "notes": []}
-    rules = R.cgt_for(start_year)
+    rules = R.cgt_for(start_year, all_after_30_oct)
     net = max(D("0"), gains - losses)
     carried = max(D("0"), losses - gains)
     exempt_used = min(net, rules["exempt"])

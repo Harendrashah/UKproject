@@ -12,4 +12,5 @@ urlpatterns = [
     path("tax/charge", views.tax_charge),
     path("periods/<int:period_id>/tax-computation", views.tax_computation),
     path("periods/<int:period_id>/opening-values", views.opening_values),
+    path("periods/<int:period_id>/accounts", views.accounts_production),
 ]

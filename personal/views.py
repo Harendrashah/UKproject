@@ -64,7 +64,7 @@ def tax_year_detail(request, tax_year_id):
     if request.method == "PATCH":
         allowed = {k: v for k, v in request.data.items() if k in
 ("student_loan_plan", "postgraduate_loan", "use_trading_allowance", "payments_on_account_made",
-                    "blind_person", "marriage_allowance", "use_property_allowance")}
+                    "blind_person", "marriage_allowance", "use_property_allowance", "cgt_all_after_30_oct")}
         s = TaxYearSerializer(ty, data=allowed, partial=True)
         s.is_valid(raise_exception=True)
         s.save()
@@ -133,7 +133,7 @@ def calculate(request, tax_year_id):
         hc = hicbc(ty.start_year, ani, totals["child_benefit"])
         from .rules import rules_for
         cg = cgt(ty.start_year, res.taxable["total"], rules_for(ty.start_year).basic_limit + gross_relief,
-                 totals["cgt_gains"], totals["cgt_losses"])
+                 totals["cgt_gains"], totals["cgt_losses"], ty.cgt_all_after_30_oct)
         poa = payments_on_account(ty.start_year, res.total_tax, n["class4"], totals["tax_paid"])
     except (CalcError, RulesNotLoaded) as e:
         return Response({"detail": str(e)}, status=422)

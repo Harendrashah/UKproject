@@ -14,7 +14,7 @@ const calcError = ref(null)
 const result = ref(null)
 const regionName = { england_ni: 'England / Northern Ireland', wales: 'Wales', scotland: 'Scotland' }
 const bandName = b => b.replace(/_/g, ' ')
-const settings = reactive({ student_loan_plan: 'none', postgraduate_loan: false, use_trading_allowance: false, payments_on_account_made: '', blind_person: false, marriage_allowance: 'none', use_property_allowance: false })
+const settings = reactive({ student_loan_plan: 'none', postgraduate_loan: false, use_trading_allowance: false, payments_on_account_made: '', blind_person: false, marriage_allowance: 'none', use_property_allowance: false, cgt_all_after_30_oct: false })
 const setMsg = ref(null)
 async function saveSettings() {
   setMsg.value = null
@@ -37,7 +37,7 @@ async function load() {
   const r = await api(`/tax-years/${id}`)
   if (!r.ok) { loadError.value = errText(r.data); return }
   detail.value = r.data; types.value = r.data.types
-  Object.assign(settings, { student_loan_plan: r.data.tax_year.student_loan_plan, postgraduate_loan: r.data.tax_year.postgraduate_loan, use_trading_allowance: r.data.tax_year.use_trading_allowance, blind_person: r.data.tax_year.blind_person, marriage_allowance: r.data.tax_year.marriage_allowance, use_property_allowance: r.data.tax_year.use_property_allowance, payments_on_account_made: r.data.tax_year.payments_on_account_made === '0.00' ? '' : r.data.tax_year.payments_on_account_made })
+  Object.assign(settings, { student_loan_plan: r.data.tax_year.student_loan_plan, postgraduate_loan: r.data.tax_year.postgraduate_loan, use_trading_allowance: r.data.tax_year.use_trading_allowance, blind_person: r.data.tax_year.blind_person, marriage_allowance: r.data.tax_year.marriage_allowance, use_property_allowance: r.data.tax_year.use_property_allowance, cgt_all_after_30_oct: r.data.tax_year.cgt_all_after_30_oct, payments_on_account_made: r.data.tax_year.payments_on_account_made === '0.00' ? '' : r.data.tax_year.payments_on_account_made })
   rows.value = r.data.entries.map(e => ({ ...e, amount: e.amount === '0.00' ? '' : e.amount, tax_deducted: e.tax_deducted === '0.00' ? '' : e.tax_deducted }))
   if (!rows.value.length) addRow()
   issues.value = r.data.issues
@@ -142,7 +142,9 @@ onMounted(load)
           <select v-model="settings.blind_person"><option :value="false">No</option><option :value="true">Yes</option></select></div>
         <div><label>Claim property allowance?</label>
           <select v-model="settings.use_property_allowance"><option :value="false">No</option><option :value="true">Yes</option></select></div>
-        <div><label>Marriage Allowance</label>
+        <div v-if="detail.tax_year.start_year === 2024"><label>Capital gains: all sold on or after 30 Oct 2024?</label>
+          <select v-model="settings.cgt_all_after_30_oct"><option :value="false">No / not sure</option><option :value="true">Yes</option></select></div>        
+          <div><label>Marriage Allowance</label>
           <select v-model="settings.marriage_allowance"><option value="none">Not claimed</option><option value="giver">I give (transfer £1,260)</option><option value="receiver">I receive (tax reduction)</option></select></div>
         </div>
       <div class="row" style="margin-top:12px"><button @click="saveSettings">Save settings</button></div>

@@ -185,6 +185,24 @@ def tax_computation(request, period_id):
         "total_tax": str(sum((c.tax for c in charges), Decimal("0.00"))),
     })
 @api_view(["GET"])
+def accounts_production(request, period_id):
+    """FRS 105 profit and loss account and balance sheet from the current trial balance."""
+    from .accounts import AccountsError, build_accounts
+    from .models import Account
+    period = get_object_or_404(Period, pk=period_id)
+    tb = services.current_tb(period)
+    if tb is None:
+        return Response({"detail": "No trial balance saved."}, status=422)
+    _, issues = services.run_checks(period)
+    if issues:
+        return Response({"detail": "Fix the trial balance first.", "issues": _issues(issues)}, status=422)
+    try:
+        out = build_accounts(period, services.rows_of(tb), {a.code: a for a in Account.objects.all()})
+    except AccountsError as e:
+        return Response({"detail": f"Cannot produce accounts: {e}"}, status=422)
+    out["trial_balance_version"] = tb.version
+    return Response(out)
+@api_view(["GET"])
 def opening_values(request, period_id):
     """Opening pool values and losses for this period, from the saved computation of the period just before it."""
     from datetime import timedelta

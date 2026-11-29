@@ -40,6 +40,7 @@ class TaxYear(models.Model):
     use_trading_allowance = models.BooleanField(default=False)
     payments_on_account_made = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     use_property_allowance = models.BooleanField(default=False)
+    cgt_all_after_30_oct = models.BooleanField(default=False)   # 2024-25: every disposal on or after 30 Oct 2024
     blind_person = models.BooleanField(default=False)
     marriage_allowance = models.CharField(max_length=8, default="none")   # none | giver | receiver
 

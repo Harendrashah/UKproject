@@ -142,23 +142,26 @@ def hicbc_for(start_year):
         return HICBC[start_year]
     except KeyError:
         raise RulesNotLoaded(f"Child Benefit charge rules for {start_year}-{str(start_year + 1)[2:]} are not loaded yet.")
-
-
 # ---- Capital Gains Tax ----
 # Verified on gov.uk "Capital Gains Tax rates and allowances" (29 Nov 2026): annual exempt amount £6,000 (2023-24), £3,000 (2024-25, 2025-26);
 # 2025-26 rates 18% and 24% on all assets (residential property no longer separate since 30 Oct 2024).
-# Only 2025-26 is loaded: 2024-25 has two rate periods split at 30 Oct 2024, and 2023-24 rates were not on the page.
+# 2025-26 is fully loaded. 2024-25 is supported only when every disposal was on or after 30 October 2024.
+# 2023-24 rates were not on the page, so it is blocked.
 CGT = {2025: {"exempt": D("3000"), "lower": D("0.18"), "higher": D("0.24")}}
+CGT_2024_AFTER_30_OCT = {"exempt": D("3000"), "lower": D("0.18"), "higher": D("0.24")}
 
 
-def cgt_for(start_year):
+def cgt_for(start_year, all_after_30_oct=False):
+    if start_year == 2024 and all_after_30_oct:
+        return CGT_2024_AFTER_30_OCT
+    if start_year == 2024:
+        raise RulesNotLoaded("Capital Gains Tax for 2024-25 has two rate periods. It is only supported when every disposal was on or after "
+                             "30 October 2024: tick that option on the tax year. Otherwise this case is blocked.")
     try:
         return CGT[start_year]
     except KeyError:
         raise RulesNotLoaded(f"Capital Gains Tax for {start_year}-{str(start_year + 1)[2:]} is not supported yet "
-                             "(2024-25 has two rate periods and 2023-24 rates are not loaded), so this case is blocked.")
-    
-
+                             "(2023-24 rates are not loaded), so this case is blocked.")
 # ---- Property income ----
 # Verified on gov.uk "Tax-free allowances on property and trading income" (29 Nov 2026): £1,000 property allowance,
 # separate from the trading allowance; partial relief cannot create a loss. No change to the amount is announced on that page.

@@ -38,7 +38,7 @@ class TaxYearSerializer(serializers.ModelSerializer):
     class Meta:
         model = TaxYear
         fields = ["id", "taxpayer", "start_year", "label", "region", "mtd_in_scope", "status",
-                  "student_loan_plan", "postgraduate_loan", "use_trading_allowance", "payments_on_account_made", "blind_person", "use_property_allowance", "marriage_allowance"]
+                  "student_loan_plan", "postgraduate_loan", "use_trading_allowance", "payments_on_account_made", "blind_person", "use_property_allowance", "marriage_allowance", "cgt_all_after_30_oct"]
         read_only_fields = ["id", "taxpayer", "status", "label"]
 
     def validate_student_loan_plan(self, v):
