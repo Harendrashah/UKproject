@@ -5,9 +5,8 @@ from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
 
 from . import services
-from .models import Company, Period
-from .serializers import CompanySerializer, PeriodSerializer
 from .models import Company, Period, SavedComputation
+from .serializers import CompanySerializer, PeriodSerializer
 from .upload import UploadError, parse_csv
 
 
@@ -184,11 +183,13 @@ def tax_computation(request, period_id):
         "computations": [c.as_dict() for c in charges],
         "total_tax": str(sum((c.tax for c in charges), Decimal("0.00"))),
     })
+
+
 @api_view(["GET"])
 def accounts_production(request, period_id):
     """FRS 105 profit and loss account and balance sheet from the current trial balance."""
-    from .accounts import AccountsError, build_accounts
-    from .models import Account
+    from .accounts import AccountsError, build_accounts, filing_blockers
+    from .models import Account, AccountsNotes
     period = get_object_or_404(Period, pk=period_id)
     tb = services.current_tb(period)
     if tb is None:
@@ -201,7 +202,65 @@ def accounts_production(request, period_id):
     except AccountsError as e:
         return Response({"detail": f"Cannot produce accounts: {e}"}, status=422)
     out["trial_balance_version"] = tb.version
+    notes = AccountsNotes.objects.filter(period=period).first()
+    out["notes"] = _notes_dict(notes)
+    out["blockers"] = filing_blockers(notes, period.company.directors)
     return Response(out)
+
+
+def _notes_dict(n):
+    keys = ["average_employees", "no_advances_to_directors", "no_off_balance_sheet", "audit_exemption_claimed",
+            "directors_acknowledge", "micro_regime_applied", "approved_on", "signing_director"]
+    return {k: (None if n is None or getattr(n, k) in (None, "") else
+                (str(getattr(n, k)) if k == "approved_on" else getattr(n, k))) for k in keys}
+
+
+@api_view(["GET", "PUT"])
+def accounts_notes(request, period_id):
+    """Notes and directors' confirmations. Omitted or null fields stay 'not answered'."""
+    import datetime
+    from .models import AccountsNotes
+    period = get_object_or_404(Period, pk=period_id)
+    n = AccountsNotes.objects.filter(period=period).first()
+    if request.method == "GET":
+        return Response(_notes_dict(n))
+    d = request.data
+    vals = {}
+    bools = ["no_advances_to_directors", "no_off_balance_sheet", "audit_exemption_claimed", "directors_acknowledge", "micro_regime_applied"]
+    for k in bools:
+        if k in d:
+            if d[k] is not None and not isinstance(d[k], bool):
+                return Response({"detail": f"{k} must be true, false or empty."}, status=400)
+            vals[k] = d[k]
+    if "average_employees" in d:
+        v = d["average_employees"]
+        if v in (None, ""):
+            vals["average_employees"] = None
+        elif isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            return Response({"detail": "average_employees must be a whole number, 0 or more."}, status=400)
+        else:
+            vals["average_employees"] = v
+    if "approved_on" in d:
+        v = d["approved_on"]
+        if v in (None, ""):
+            vals["approved_on"] = None
+        else:
+            try:
+                dt = datetime.date.fromisoformat(str(v))
+            except ValueError:
+                return Response({"detail": "approved_on must be a date like 2025-06-30."}, status=400)
+            if dt < period.end:
+                return Response({"detail": "The approval date cannot be before the period end."}, status=400)
+            vals["approved_on"] = dt
+    if "signing_director" in d:
+        v = (d["signing_director"] or "").strip()
+        if v and v not in period.company.directors:
+            return Response({"detail": "The signing director must be one of the directors on the company record."}, status=400)
+        vals["signing_director"] = v
+    n, _ = AccountsNotes.objects.update_or_create(period=period, defaults=vals)
+    return Response(_notes_dict(n))
+
+
 @api_view(["GET"])
 def opening_values(request, period_id):
     """Opening pool values and losses for this period, from the saved computation of the period just before it."""
@@ -219,6 +278,7 @@ def opening_values(request, period_id):
                      "trial_balance_version": saved.trial_balance_version,
                      "opening_main": str(saved.closing_main), "opening_special": str(saved.closing_special),
                      "losses_brought_forward": str(saved.losses_carried_forward)})
+
 
 @api_view(["GET"])
 def period_detail(request, period_id):

@@ -157,8 +157,30 @@ async function produceAccounts() {
   accLoading.value = true; accError.value = ''; acc.value = null
   const r = await api(`/periods/${pid}/accounts`)
   accLoading.value = false
-  if (r.ok) acc.value = r.data
+  if (r.ok) { acc.value = r.data; fillNotes(r.data.notes) }
   else accError.value = r.data.detail || errText(r.data)
+}
+const notes = reactive({ average_employees: '', no_advances_to_directors: '', no_off_balance_sheet: '', audit_exemption_claimed: '',
+  directors_acknowledge: '', micro_regime_applied: '', approved_on: '', signing_director: '' })
+const notesMsg = ref(null)
+const yesNoKeys = ['no_advances_to_directors', 'no_off_balance_sheet', 'audit_exemption_claimed', 'directors_acknowledge', 'micro_regime_applied']
+function fillNotes(n) {
+  notes.average_employees = n.average_employees ?? ''
+  notes.approved_on = n.approved_on ?? ''
+  notes.signing_director = n.signing_director ?? ''
+  yesNoKeys.forEach(k => { notes[k] = n[k] === true ? 'yes' : n[k] === false ? 'no' : '' })
+}
+async function saveNotes() {
+  notesMsg.value = null
+  const body = {
+    average_employees: notes.average_employees === '' ? null : Number(notes.average_employees),
+    approved_on: notes.approved_on || null, signing_director: notes.signing_director,
+  }
+  yesNoKeys.forEach(k => { body[k] = notes[k] === 'yes' ? true : notes[k] === 'no' ? false : null })
+  const r = await api(`/periods/${pid}/accounts-notes`, { method: 'PUT', body })
+  if (!r.ok) { notesMsg.value = { kind: 'bad', text: r.data.detail || errText(r.data) }; return }
+  notesMsg.value = { kind: 'ok', text: 'Notes saved.' }
+  await produceAccounts()
 }
 const statusChip = s => ({ processing: 'ok', needs_attention: 'bad' }[s] || '')
 onMounted(load)
@@ -380,6 +402,21 @@ onMounted(load)
             <tr><td><b>Capital and reserves (incl. this year's result)</b></td><td class="r"><b>{{ gbp(acc.totals.capital_and_reserves) }}</b></td><td v-if="acc.prior_totals" class="r"></td></tr>
           </tbody></table>
         <div v-for="f in acc.flags" :key="f" class="msg warn small">{{ f }}</div>
+
+        <h3>Notes and directors' confirmations</h3>
+        <div class="grid">
+          <div><label>Average number of employees</label><input type="number" min="0" v-model="notes.average_employees"></div>
+          <div><label>Date approved</label><input type="date" v-model="notes.approved_on"></div>
+          <div><label>Signing director</label>
+            <select v-model="notes.signing_director"><option value="">Choose…</option><option v-for="d in detail.company.directors" :key="d" :value="d">{{ d }}</option></select></div>
+          <div v-for="q in [['no_advances_to_directors', 'No advances, credits or guarantees to directors'], ['no_off_balance_sheet', 'No off-balance-sheet arrangements'], ['audit_exemption_claimed', 'Audit exemption claimed'], ['directors_acknowledge', 'Directors acknowledge their responsibilities'], ['micro_regime_applied', 'Accounts follow the micro-entity regime']]" :key="q[0]">
+            <label>{{ q[1] }}</label>
+            <select v-model="notes[q[0]]"><option value="">Not answered</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+        </div>
+        <div class="row" style="margin-top:10px"><button class="primary" @click="saveNotes">Save notes</button></div>
+        <div v-if="notesMsg" class="msg" :class="notesMsg.kind">{{ notesMsg.text }}</div>
+        <h3>Still stopping filing</h3>
+        <div v-for="b in acc.blockers" :key="b" class="msg bad small">{{ b }}</div>
       </template>
     </div>
   </template>

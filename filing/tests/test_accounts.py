@@ -2,7 +2,7 @@ from django.test import TestCase
 from filing.management.commands.seed_chart import Command
 
 
-class AccountsTests(TestCase):
+class Base(TestCase):
     def setUp(self):
         Command().handle()
         r = self.client.post("/api/v1/companies", {"name": "A Ltd", "number": "12345678", "utr": "1234567890",
@@ -18,6 +18,8 @@ class AccountsTests(TestCase):
     def get(self):
         return self.client.get(f"/api/v1/periods/{self.pid}/accounts")
 
+
+class AccountsTests(Base):
     def test_profit_and_balance_sheet(self):
         # Sales 100,000 + interest 100 - wages 30,000 - depreciation 2,000 - entertaining 500 = profit 67,600
         # debits 10,000 + 20,000 + 42,700 + 30,000 + 2,000 + 500 = 105,200 = credits 5,000 + 100 + 100,000 + 100
@@ -73,3 +75,39 @@ class AccountsTests(TestCase):
         self.assertEqual(bs["current_assets"]["prior"], "500.00")
         self.assertEqual(bs["capital_reserves"]["prior"], "500.00")
         self.assertEqual(j["prior_totals"]["net_assets"], "500.00")
+
+
+class NotesTests(Base):
+    def url(self):
+        return f"/api/v1/periods/{self.pid}/accounts-notes"
+
+    def put_notes(self, body):
+        return self.client.put(self.url(), body, content_type="application/json")
+
+    def test_blockers_until_answered(self):
+        self.put([{"code": "1200", "debit": "500"}, {"code": "3000", "credit": "500"}])
+        j = self.get().json()
+        self.assertTrue(any("Average number of employees" in b for b in j["blockers"]))
+        self.assertTrue(any("iXBRL file cannot be produced" in b for b in j["blockers"]))
+
+    def test_answered_notes_clear_only_note_blockers(self):
+        self.put([{"code": "1200", "debit": "500"}, {"code": "3000", "credit": "500"}])
+        r = self.put_notes({"average_employees": 2, "no_advances_to_directors": True, "no_off_balance_sheet": True,
+                            "audit_exemption_claimed": True, "directors_acknowledge": True, "micro_regime_applied": True,
+                            "approved_on": "2025-06-30", "signing_director": "D"})
+        self.assertEqual(r.status_code, 200, r.content)
+        j = self.get().json()
+        self.assertEqual(len(j["blockers"]), 1)            # only the iXBRL one is left
+        self.assertEqual(j["notes"]["average_employees"], 2)
+
+    def test_answer_no_blocks(self):
+        self.put([{"code": "1200", "debit": "500"}, {"code": "3000", "credit": "500"}])
+        self.put_notes({"no_advances_to_directors": False})
+        self.assertTrue(any("Answered No" in b for b in self.get().json()["blockers"]))
+
+    def test_validation(self):
+        self.assertEqual(self.put_notes({"average_employees": -1}).status_code, 400)
+        self.assertEqual(self.put_notes({"average_employees": True}).status_code, 400)
+        self.assertEqual(self.put_notes({"audit_exemption_claimed": "yes"}).status_code, 400)
+        self.assertEqual(self.put_notes({"approved_on": "2024-01-01"}).status_code, 400)   # before period end
+        self.assertEqual(self.put_notes({"signing_director": "Someone Else"}).status_code, 400)

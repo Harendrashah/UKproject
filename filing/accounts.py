@@ -123,3 +123,34 @@ def build_accounts(period, lines, accounts):
         "prior_totals": None if comp is None else {k: str(v) for k, v in comp["s"].items()},
         "flags": flags,
     }
+
+
+# iXBRL tags checked on the FRC UKSEF 2025 Tagging Guide (frc.org.uk, 30 Nov 2026). Only these two were confirmed.
+# Every other heading is NOT tagged yet: we do not guess taxonomy element names.
+IXBRL_VERIFIED = {"profit": "core:ProfitLoss", "average_employees": "core:AverageNumberEmployeesDuringPeriod"}
+NOTE_QUESTIONS = [
+    ("average_employees", "Average number of employees"),
+    ("no_advances_to_directors", "Confirm: no advances, credits or guarantees to directors"),
+    ("no_off_balance_sheet", "Confirm: no off-balance-sheet arrangements"),
+    ("audit_exemption_claimed", "Directors' statement: audit exemption claimed"),
+    ("directors_acknowledge", "Directors' statement: directors acknowledge their responsibilities"),
+    ("micro_regime_applied", "Directors' statement: accounts follow the micro-entity regime"),
+    ("approved_on", "Date the accounts were approved"),
+    ("signing_director", "Director who signs the balance sheet"),
+]
+
+
+def filing_blockers(notes, company_directors):
+    """What still stops the accounts from being filed. notes: AccountsNotes or None."""
+    out = []
+    for key, label in NOTE_QUESTIONS:
+        v = getattr(notes, key, None) if notes else None
+        if v is None or v == "":
+            out.append(f"Not answered yet: {label}.")
+        elif v is False:
+            out.append(f"Answered No: {label}. Micro-entity accounts cannot be filed on this basis, so a person must review it.")
+    if notes and notes.signing_director and notes.signing_director not in (company_directors or []):
+        out.append("The signing director is not one of the directors on the company record.")
+    out.append("iXBRL file cannot be produced yet: taxonomy element names are confirmed only for profit/loss and average employees. "
+               "Load the FRC taxonomy tag table for the other headings before filing.")
+    return out

@@ -97,3 +97,17 @@ class SavedComputation(models.Model):
     closing_special = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     losses_carried_forward = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     saved_at = models.DateTimeField(auto_now=True)
+
+
+class AccountsNotes(models.Model):
+    """Notes and directors' confirmations the micro-entity accounts need. Null = not answered yet (blocks filing)."""
+    period = models.OneToOneField(Period, on_delete=models.CASCADE, related_name="accounts_notes")
+    average_employees = models.PositiveIntegerField(null=True, blank=True)
+    no_advances_to_directors = models.BooleanField(null=True, blank=True)
+    no_off_balance_sheet = models.BooleanField(null=True, blank=True)
+    audit_exemption_claimed = models.BooleanField(null=True, blank=True)
+    directors_acknowledge = models.BooleanField(null=True, blank=True)
+    micro_regime_applied = models.BooleanField(null=True, blank=True)
+    approved_on = models.DateField(null=True, blank=True)
+    signing_director = models.CharField(max_length=200, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
