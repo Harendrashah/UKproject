@@ -1,7 +1,7 @@
-from django.test import SimpleTestCase
+from django.test import TestCase
 
 
-class TaxAPITests(SimpleTestCase):
+class TaxAPITests(TestCase):
     def post(self, body):
         return self.client.post("/api/v1/tax/charge", body, content_type="application/json")
 

@@ -1,10 +1,64 @@
+// Sign-in state. Tokens live in this browser's localStorage (see the REVIEW note in the project README:
+// before going live, move them to httpOnly cookies set by the server).
+const KEY = 'tbf_auth'
+function readAuth() {
+  try { return JSON.parse(localStorage.getItem(KEY)) || null } catch { return null }
+}
+function writeAuth(v) {
+  try { v ? localStorage.setItem(KEY, JSON.stringify(v)) : localStorage.removeItem(KEY) } catch { /* private mode */ }
+}
+export function useAuth() { return useState('auth', () => ({ user: null })) }
+export function loadAuth() {
+  if (import.meta.client) useAuth().value.user = readAuth()?.user || null
+}
+export function isSignedIn() { return import.meta.client && !!readAuth()?.access }
+export function storedRole() { return readAuth()?.user?.role || null }
+export function saveLogin(data) {
+  writeAuth({ access: data.access, refresh: data.refresh, user: data.user })
+  useAuth().value.user = data.user
+}
+export function signOut() {
+  writeAuth(null)
+  useAuth().value.user = null
+}
+
+let refreshing = null
+async function refreshAccess() {
+  if (!refreshing) {
+    refreshing = (async () => {
+      const a = readAuth()
+      if (!a?.refresh) return false
+      try {
+        const r = await $fetch('/api/v1/auth/refresh', { method: 'POST', body: { refresh: a.refresh } })
+        writeAuth({ ...a, access: r.access, user: r.user })
+        return true
+      } catch { return false }
+    })().finally(() => { refreshing = null })
+  }
+  return refreshing
+}
+
 // One place for every call to the backend. Never throws: returns { ok, status, data }.
+// Adds the sign-in token; if the token has expired it refreshes once, and if that fails it signs out.
 export async function api(path, opts = {}) {
+  const call = () => {
+    const headers = { ...(opts.headers || {}) }
+    const a = import.meta.client ? readAuth() : null
+    if (a?.access) headers.Authorization = 'Bearer ' + a.access
+    return $fetch('/api/v1' + path, { ...opts, headers })
+  }
+  const fail = e => ({ ok: false, status: e.statusCode || 0, data: e.data || { detail: e.message || 'Network error' } })
   try {
-    const data = await $fetch('/api/v1' + path, opts)
-    return { ok: true, status: 200, data }
+    return { ok: true, status: 200, data: await call() }
   } catch (e) {
-    return { ok: false, status: e.statusCode || 0, data: e.data || { detail: e.message || 'Network error' } }
+    if (e.statusCode === 401 && import.meta.client && !path.startsWith('/auth/login')) {
+      if (readAuth()?.refresh && await refreshAccess()) {
+        try { return { ok: true, status: 200, data: await call() } } catch (e2) { return fail(e2) }
+      }
+      signOut()
+      navigateTo('/login')
+    }
+    return fail(e)
   }
 }
 
