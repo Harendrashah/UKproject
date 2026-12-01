@@ -61,3 +61,28 @@ tr.bad td { background: var(--bad-bg); }
 .nav a { padding: 6px 12px; border-radius: 7px; color: var(--muted); }
 .nav a.on { background: var(--bg); color: var(--ink); font-weight: 600; }
 .nav a:hover { text-decoration: none; color: var(--ink); }
+
+/* Dashboard */
+.dashboard-heading { margin-bottom: 4px; }
+.dashboard-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 0 0 18px; }
+.stat-card { display: flex; flex-direction: column; gap: 7px; min-height: 126px; padding: 17px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; color: var(--ink); }
+.stat-card:hover { border-color: var(--accent); text-decoration: none; }
+.stat-label { color: var(--muted); font-size: 13px; }
+.stat-card strong { font-size: 30px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.stat-hint { color: var(--muted); font-size: 12px; margin-top: auto; }
+.dashboard-lower { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.dashboard-lower .card { margin-bottom: 18px; }
+.status-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.status-row:last-child { border-bottom: 0; }
+.status-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 9px; background: var(--muted); }
+.status-dot.processing { background: var(--accent); }
+.status-dot.attention { background: var(--bad); }
+.status-dot.draft { background: var(--warn); }
+.shortcut-link { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.shortcut-link:last-child { border-bottom: 0; }
+.shortcut-link span:first-child { display: flex; flex-direction: column; }
+.shortcut-link small { color: var(--muted); }
+.table-scroll { overflow-x: auto; }
+.recent-card { margin-bottom: 24px; }
+@media (max-width: 800px) { .dashboard-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .dashboard-stats, .dashboard-lower { grid-template-columns: 1fr; } }

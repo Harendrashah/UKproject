@@ -5,11 +5,15 @@ from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
 
 from . import services
-from .models import Company, Period
 from .serializers import CompanySerializer, PeriodSerializer
-from .models import Company, Period, SavedComputation
-from .upload import UploadError, parse_csv
-
+from .upload import UploadError, parse_csv  
+from .models import (
+    Company,
+    Period,
+    TrialBalance,
+    Declaration,
+    SavedComputation,
+)
 
 def _issues(issues):
     return [i.as_dict() for i in issues]
@@ -232,3 +236,99 @@ def accounts(request):
     from .models import Account
     return Response(list(Account.objects.order_by("code").values(
         "code", "name", "group", "is_balance_sheet", "tax_flag")))
+    
+    
+@api_view(["GET"])
+def dashboard(request):
+    """
+    Return real dashboard statistics and recent reporting periods.
+    """
+
+    # 1. Get overall statistics
+    total_companies = Company.objects.count()
+
+    total_periods = Period.objects.count()
+
+    draft_periods = Period.objects.filter(
+        status=Period.Status.DRAFT
+    ).count()
+
+    processing_periods = Period.objects.filter(
+        status=Period.Status.PROCESSING
+    ).count()
+
+    attention_periods = Period.objects.filter(
+        status=Period.Status.NEEDS_ATTENTION
+    ).count()
+
+    # 2. Count reporting periods that have a saved Trial Balance
+    saved_tb_periods = Period.objects.filter(
+        trial_balances__isnull=False
+    ).distinct().count()
+
+    # 3. Get the latest reporting periods
+    recent_periods = (
+        Period.objects
+        .select_related("company")
+        .prefetch_related("trial_balances")
+        .order_by("-end", "-id")[:10]
+    )
+
+    recent_data = []
+
+    for period in recent_periods:
+
+        # Get the latest Trial Balance version
+        latest_tb = period.trial_balances.first()
+
+        # Get the latest active declaration
+        declaration = period.declarations.filter(
+            voided_at__isnull=True
+        ).first()
+
+        recent_data.append({
+            "period_id": period.id,
+
+            "company_id": period.company.id,
+
+            "company_name": period.company.name,
+
+            "company_number": period.company.number,
+
+            "start_date": period.start.isoformat(),
+
+            "end_date": period.end.isoformat(),
+
+            "status": period.status,
+
+            "accounting_standard": period.standard,
+
+            "trial_balance_saved": latest_tb is not None,
+
+            "trial_balance_version": (
+                latest_tb.version if latest_tb else None
+            ),
+
+            "declaration_completed": declaration is not None,
+        })
+
+    # 4. Return dashboard response
+    return Response({
+
+        "statistics": {
+            "total_companies": total_companies,
+
+            "total_periods": total_periods,
+
+            "draft_periods": draft_periods,
+
+            "processing_periods": processing_periods,
+
+            "needs_attention": attention_periods,
+
+            "periods_with_trial_balance": saved_tb_periods,
+        },
+
+        "recent_periods": recent_data,
+
+    })

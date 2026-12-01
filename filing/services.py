@@ -20,23 +20,67 @@ def current_tb(period):
     return period.trial_balances.first()
 
 
+
 @transaction.atomic
 def save_trial_balance(period, rows, source="screen", user=""):
-    """Save a new version. A change after Proceed voids the declaration (TB.11)."""
+    """Save a new TB version without silently converting invalid amounts."""
+
+    from .checks import AmountError
+
     last = current_tb(period)
+
+    prepared_rows = []
+
+    for index, row in enumerate(rows, start=1):
+
+        try:
+            debit = parse_amount(row.get("debit"))
+            credit = parse_amount(row.get("credit"))
+
+            prior_year = None
+
+            if row.get("prior_year") not in (None, ""):
+                prior_year = parse_amount(row.get("prior_year"))
+
+        except AmountError as e:
+            raise ValueError(
+                f"Line {index}: {e}"
+            )
+
+        prepared_rows.append(
+            TrialBalanceLine(
+                code=str(row.get("code", "")).strip(),
+                name=row.get("name", "") or "",
+                debit=debit,
+                credit=credit,
+                prior_year=prior_year,
+            )
+        )
+
     tb = TrialBalance.objects.create(
-        period=period, version=(last.version + 1) if last else 1, source=source, created_by=user)
-    TrialBalanceLine.objects.bulk_create([
-        TrialBalanceLine(
-            trial_balance=tb, code=str(r.get("code", "")).strip(), name=r.get("name", "") or "",
-            debit=_safe(r.get("debit")), credit=_safe(r.get("credit")),
-            prior_year=_safe(r.get("prior_year"), none_if_blank=True))
-        for r in rows
-    ])
-    period.declarations.filter(voided_at__isnull=True).update(voided_at=timezone.now())
+        period=period,
+        version=(last.version + 1) if last else 1,
+        source=source,
+        created_by=user
+    )
+
+    for line in prepared_rows:
+        line.trial_balance = tb
+
+    TrialBalanceLine.objects.bulk_create(prepared_rows)
+
+    period.declarations.filter(
+        voided_at__isnull=True
+    ).update(
+        voided_at=timezone.now()
+    )
+
     period.status = period.Status.DRAFT
+
     period.save(update_fields=["status"])
+
     return tb
+
 
 
 def _safe(v, none_if_blank=False):
