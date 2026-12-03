@@ -14,6 +14,11 @@ class Taxpayer(models.Model):
     utr = models.CharField(max_length=10)
     nino = models.CharField(max_length=9)
     marital_status = models.CharField(max_length=14, choices=Marital.choices, default=Marital.SINGLE)
+    client_code = models.CharField(max_length=20, blank=True, default="")
+    privacy = models.CharField(max_length=10, default="public")          # public | private
+    client_status = models.CharField(max_length=10, default="client")    # client | prospect | former
+    email = models.EmailField(blank=True, default="")
+    phone = models.CharField(max_length=30, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -39,9 +44,9 @@ class TaxYear(models.Model):
     postgraduate_loan = models.BooleanField(default=False)
     use_trading_allowance = models.BooleanField(default=False)
     payments_on_account_made = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    blind_person = models.BooleanField(default=False)
     use_property_allowance = models.BooleanField(default=False)
     cgt_all_after_30_oct = models.BooleanField(default=False)   # 2024-25: every disposal on or after 30 Oct 2024
-    blind_person = models.BooleanField(default=False)
     marriage_allowance = models.CharField(max_length=8, default="none")   # none | giver | receiver
 
     class Meta:

@@ -1,8 +1,11 @@
 from django.urls import path
-from . import views
+from . import views, clients
 
 urlpatterns = [
     path("companies", views.create_company),
+    path("companies/<int:company_id>", clients.company_detail),
+    path("clients", clients.clients),
+    path("home", clients.home),
     path("companies/<int:company_id>/periods", views.create_period),
     path("accounts", views.accounts),
     path("periods/<int:period_id>", views.period_detail),
@@ -14,4 +17,5 @@ urlpatterns = [
     path("periods/<int:period_id>/opening-values", views.opening_values),
     path("periods/<int:period_id>/accounts", views.accounts_production),
     path("periods/<int:period_id>/accounts-notes", views.accounts_notes),
+    path("periods/<int:period_id>/review", views.review),
 ]

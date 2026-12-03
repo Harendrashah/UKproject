@@ -10,7 +10,12 @@ class TaxpayerSerializer(serializers.ModelSerializer):
     class Meta:
         model = Taxpayer
         fields = "__all__"
-        read_only_fields = ["id", "created_at"]
+        read_only_fields = ["id", "created_at", "client_code", "privacy", "client_status"]
+
+    def create(self, validated):
+        from filing.clientcode import make_code
+        validated["client_code"] = make_code(validated.get("name"))
+        return super().create(validated)
 
     def validate_nino(self, v):
         v = v.replace(" ", "").upper()
@@ -38,17 +43,19 @@ class TaxYearSerializer(serializers.ModelSerializer):
     class Meta:
         model = TaxYear
         fields = ["id", "taxpayer", "start_year", "label", "region", "mtd_in_scope", "status",
-                  "student_loan_plan", "postgraduate_loan", "use_trading_allowance", "payments_on_account_made", "blind_person", "use_property_allowance", "marriage_allowance", "cgt_all_after_30_oct"]
+                  "student_loan_plan", "postgraduate_loan", "use_trading_allowance", "payments_on_account_made", "blind_person", "marriage_allowance", "use_property_allowance", "cgt_all_after_30_oct"]
         read_only_fields = ["id", "taxpayer", "status", "label"]
 
     def validate_student_loan_plan(self, v):
         if v not in ("none", "plan1", "plan2", "plan4"):
             raise serializers.ValidationError("Choose none, plan1, plan2 or plan4. Plan 5 repayments are not supported for these tax years.")
         return v
+
     def validate_marriage_allowance(self, v):
         if v not in ("none", "giver", "receiver"):
             raise serializers.ValidationError("Choose none, giver or receiver.")
         return v
+
     def validate_payments_on_account_made(self, v):
         if v < 0:
             raise serializers.ValidationError("Cannot be negative.")

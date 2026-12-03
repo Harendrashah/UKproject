@@ -32,6 +32,11 @@ class Company(models.Model):
     standard = models.CharField(max_length=12, choices=Standard.choices)
     is_dormant = models.BooleanField(default=False)
     associated_companies = models.PositiveSmallIntegerField(default=0)
+    client_code = models.CharField(max_length=20, blank=True, default="")
+    privacy = models.CharField(max_length=10, default="public")          # public | private
+    client_status = models.CharField(max_length=10, default="client")    # client | prospect | former
+    email = models.EmailField(blank=True, default="")
+    phone = models.CharField(max_length=30, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
 
@@ -52,6 +57,7 @@ class Period(models.Model):
     snapshot_id = models.CharField(max_length=64, blank=True)  # set when frozen later
     # TB.5: documented resolution lets Proceed pass despite an opening mismatch
     opening_resolution = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True, null=True)
 
     class Meta:
         ordering = ["-end"]
@@ -88,6 +94,8 @@ class Declaration(models.Model):
     wording = models.TextField()
     declared_at = models.DateTimeField(auto_now_add=True)
     voided_at = models.DateTimeField(null=True, blank=True)
+
+
 class SavedComputation(models.Model):
     """Latest tax computation for a period. Closing pool values become the next period's opening values."""
     period = models.OneToOneField(Period, on_delete=models.CASCADE, related_name="saved_computation")

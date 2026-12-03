@@ -207,6 +207,19 @@ def accounts_production(request, period_id):
     out["blockers"] = filing_blockers(notes, period.company.directors)
     return Response(out)
 
+@api_view(["GET"])
+def review(request, period_id):
+    """Smart review: rule checks that point at things an accountant would look at first."""
+    from .models import Account
+    from .review import review_trial_balance
+    period = get_object_or_404(Period, pk=period_id)
+    tb = services.current_tb(period)
+    if tb is None:
+        return Response({"detail": "No trial balance saved."}, status=422)
+    findings = review_trial_balance(services.rows_of(tb), {a.code: a for a in Account.objects.all()})
+    return Response({"trial_balance_version": tb.version, "findings": findings,
+                     "warnings": sum(1 for f in findings if f["level"] == "warn")})
+
 
 def _notes_dict(n):
     keys = ["average_employees", "no_advances_to_directors", "no_off_balance_sheet", "audit_exemption_claimed",

@@ -116,6 +116,18 @@ async function proceed() {
   else { issues.value = r.data.issues || issues.value; proceedMsg.value = { kind: 'bad', text: r.data.detail || 'Cannot proceed yet. Fix the problems listed above.' }; await load() }
 }
 
+// ---- smart review ----
+const rev = ref(null)
+const revError = ref('')
+const revLoading = ref(false)
+async function runReview() {
+  revLoading.value = true; revError.value = ''; rev.value = null
+  const r = await api(`/periods/${pid}/review`)
+  revLoading.value = false
+  if (r.ok) rev.value = r.data
+  else revError.value = r.data.detail || errText(r.data)
+}
+
 // ---- tax ----
 function addAddition() { tax.additions.push({ date: '', amount: '', pool: 'main', type: 'wda_only', description: '' }) }
 function addDisposal() { tax.disposals.push({ date: '', proceeds: '', original_cost: '', pool: 'main' }) }
@@ -249,6 +261,24 @@ onMounted(load)
       </div>
     </div>
 
+    <!-- SMART REVIEW -->
+    <div class="card">
+      <h2>Smart review</h2>
+      <p class="small muted" style="margin-top:0">Checks the saved trial balance for things an accountant would look at first. It only points at them; it never changes a number.</p>
+      <div class="row">
+        <button class="primary" :disabled="revLoading || dirty || !detail.version" @click="runReview">{{ revLoading ? 'Checking…' : 'Run review' }}</button>
+        <span v-if="dirty" class="small muted">Save the trial balance first.</span>
+      </div>
+      <div v-if="revError" class="msg bad">{{ revError }}</div>
+      <template v-if="rev">
+        <p class="small muted">Trial balance v{{ rev.trial_balance_version }} · {{ rev.warnings }} to look at, {{ rev.findings.length - rev.warnings }} for information</p>
+        <div v-if="!rev.findings.length" class="msg ok">Nothing unusual found.</div>
+        <div v-for="(f, k) in rev.findings" :key="k" class="msg small" :class="f.level === 'warn' ? 'warn' : ''">
+          <b>{{ f.level === 'warn' ? 'Look at this' : 'Info' }}:</b> {{ f.message }}
+        </div>
+      </template>
+    </div>
+
     <!-- 2. PROCEED -->
     <div class="card">
       <h2>2. Declaration</h2>
@@ -347,7 +377,6 @@ onMounted(load)
             <div v-for="n in taxResult.ct600.flags" :key="n" class="msg warn small">{{ n }}</div>
           </template>
         </div>
-
         <div v-if="taxResult.capital_allowances_schedule">
           <h2 style="margin-top:20px">Capital allowances schedule</h2>
           <table>

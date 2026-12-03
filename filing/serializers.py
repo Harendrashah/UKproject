@@ -6,7 +6,12 @@ class CompanySerializer(serializers.ModelSerializer):
     class Meta:
         model = Company
         fields = "__all__"
-        read_only_fields = ["id", "created_at"]
+        read_only_fields = ["id", "created_at", "client_code", "privacy", "client_status"]
+
+    def create(self, validated):
+        from .clientcode import make_code
+        validated["client_code"] = make_code(validated.get("name"))
+        return super().create(validated)
 
     def validate_number(self, v):
         if not (len(v) == 8 and v.isalnum()):
