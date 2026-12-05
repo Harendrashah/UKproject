@@ -17,6 +17,11 @@ class Account(models.Model):
     ixbrl_tag = models.CharField(max_length=200, blank=True)
     tax_flag = models.CharField(max_length=30, blank=True)  # allowable, disallowable, depreciation, capital...
     is_balance_sheet = models.BooleanField(default=False)
+    section = models.CharField(max_length=80, blank=True, default="")   # group heading shown on the trial balance screen
+    position = models.PositiveIntegerField(default=0)                   # order on the trial balance screen
+
+    class Meta:
+        ordering = ["position", "code"]
 
     def __str__(self):
         return f"{self.code} {self.name}"
@@ -118,4 +123,18 @@ class AccountsNotes(models.Model):
     micro_regime_applied = models.BooleanField(null=True, blank=True)
     approved_on = models.DateField(null=True, blank=True)
     signing_director = models.CharField(max_length=200, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+class PeriodDetails(models.Model):
+    """Per-period facts shown on the Details tab. Blank = not entered yet."""
+    period = models.OneToOneField(Period, on_delete=models.CASCADE, related_name="details")
+    accountant_name = models.CharField(max_length=200, blank=True, default="")
+    accountant_address = models.TextField(blank=True, default="")
+    trading_status = models.CharField(max_length=12, blank=True, default="")   # trading | never_traded | dormant | "" (not answered)
+    wound_up = models.BooleanField(default=False)                              # company is being wound up
+    incorporated_in = models.CharField(max_length=20, blank=True, default="")  # england_and_wales | wales | scotland | northern_ireland | ""
+    company_secretary = models.CharField(max_length=200, blank=True, default="")
+    directors = models.JSONField(default=list, blank=True)                     # [{name, appointed, resigned, gender}], empty = use the company record
+    contents = models.JSONField(default=dict, blank=True)
+    manual_status = models.CharField(max_length=20, blank=True, default="")    # own progress note: in_progress | awaiting_approval | approved | "" (does not affect filing checks)
+    wording = models.JSONField(default=dict, blank=True)                       # custom text for cover_sheet / directors_report / accountants_report                      # which optional parts to include, e.g. {"cover_sheet": true}
     updated_at = models.DateTimeField(auto_now=True)

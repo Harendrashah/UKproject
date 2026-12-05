@@ -94,11 +94,19 @@ class CompanyDetailTests(TestCase):
             r = self.client.patch(f"/api/v1/companies/{self.c.id}", json.dumps(body), content_type="application/json")
             self.assertEqual(r.status_code, 400, body)
 
-    def test_patch_cannot_change_privacy_or_code(self):
-        self.client.patch(f"/api/v1/companies/{self.c.id}", json.dumps({"privacy": "private", "client_code": "ZZZ"}),
+    def test_patch_cannot_change_client_code(self):
+        self.client.patch(f"/api/v1/companies/{self.c.id}", json.dumps({"client_code": "ZZZ"}),
                           content_type="application/json")
         self.c.refresh_from_db()
-        self.assertEqual((self.c.privacy, self.c.client_code), ("public", "BET001"))
+        self.assertEqual(self.c.client_code, "BET001")
+
+    def test_admin_can_change_privacy_with_valid_value_only(self):
+        r = self.client.patch(f"/api/v1/companies/{self.c.id}", json.dumps({"privacy": "private"}), content_type="application/json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.c.refresh_from_db()
+        self.assertEqual(self.c.privacy, "private")
+        r = self.client.patch(f"/api/v1/companies/{self.c.id}", json.dumps({"privacy": "secret"}), content_type="application/json")
+        self.assertEqual(r.status_code, 400)
 
 
 class HomeTests(TestCase):

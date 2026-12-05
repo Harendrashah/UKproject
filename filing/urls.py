@@ -18,4 +18,6 @@ urlpatterns = [
     path("periods/<int:period_id>/accounts", views.accounts_production),
     path("periods/<int:period_id>/accounts-notes", views.accounts_notes),
     path("periods/<int:period_id>/review", views.review),
+    path("periods/<int:period_id>/details", views.period_details),
+    path("periods/<int:period_id>/delete", views.delete_period),
 ]

@@ -1,5 +1,6 @@
 <script setup>
 const route = useRoute()
+const auth = useAuth()
 const c = ref(null)
 const error = ref('')
 const tab = ref('dashboard')
@@ -28,7 +29,13 @@ async function saveContact() {
   if (r.ok) { c.value = r.data; contactMsg.value = { kind: 'ok', text: 'Saved.' } }
   else contactMsg.value = { kind: 'bad', text: errText(r.data) }
 }
-
+const privacyMsg = ref(null)
+async function setPrivacy(v) {
+  privacyMsg.value = null
+  const r = await api(`/companies/${route.params.id}`, { method: 'PATCH', body: { privacy: v } })
+  if (r.ok) { c.value = r.data; privacyMsg.value = { kind: 'ok', text: v === 'private' ? 'This client is now private.' : 'This client is now public.' } }
+  else privacyMsg.value = { kind: 'bad', text: errText(r.data) }
+}
 const fmtDate = iso => iso ? iso.split('-').reverse().join('/') : ''
 const statusLabel = s => ({ client: 'Client', prospect: 'Prospect', former: 'Former' }[s] || s)
 const taxChip = s => ({ Computed: 'ok', 'Out of date': 'warn' }[s] || '')
@@ -52,11 +59,14 @@ onMounted(load)
 
     <!-- DASHBOARD -->
     <div v-if="tab === 'dashboard'" class="cols">
-      <div class="card">
+            <div class="card">
         <h2>Client privacy</h2>
-        <div class="row"><span class="chip ok">{{ c.privacy === 'private' ? 'Private' : 'Public' }}</span>
-          <span>{{ c.privacy === 'private' ? 'Restricted to named users.' : 'No restriction set for this client.' }}</span></div>
-        <p class="small muted" style="margin-bottom:0">Every signed-in user can see this client. Restricting a client to named users is not built yet; it depends on what Staff may do, which the client still has to confirm.</p>
+        <div class="row"><span class="chip" :class="c.privacy === 'private' ? 'warn' : 'ok'">{{ c.privacy === 'private' ? 'Private' : 'Public' }}</span>
+          <span>{{ c.privacy === 'private' ? 'Only Admins can see this client.' : 'Every signed-in user can see this client.' }}</span>
+          <span class="spacer"></span>
+          <button v-if="auth.user && auth.user.role === 'admin'" @click="setPrivacy(c.privacy === 'private' ? 'public' : 'private')">{{ c.privacy === 'private' ? 'Make public' : 'Make private' }}</button></div>
+        <div v-if="privacyMsg" class="msg" :class="privacyMsg.kind" style="margin-top:8px">{{ privacyMsg.text }}</div>
+        <p class="small muted" style="margin-bottom:0">A private client is hidden from Staff everywhere: lists, search, the home page and every screen for that client. Only an Admin can change this. Choosing named users instead of all Admins is not built.</p>
       </div>
 
       <div class="card">

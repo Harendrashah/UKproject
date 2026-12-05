@@ -1,12 +1,16 @@
 from rest_framework import status
 from rest_framework.decorators import api_view, parser_classes
+from rest_framework.decorators import api_view, parser_classes, permission_classes
+
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.response import Response
+from django.db.models import F
 from django.shortcuts import get_object_or_404
-
 from . import services
 from .models import Company, Period, SavedComputation
 from .serializers import CompanySerializer, PeriodSerializer
+from users.permissions import IsAdminRole
+from .access import visible
 from .upload import UploadError, parse_csv
 
 
@@ -17,7 +21,7 @@ def _issues(issues):
 @api_view(["GET", "POST"])
 def create_company(request):
     if request.method == "GET":
-        return Response(CompanySerializer(Company.objects.order_by("name"), many=True).data)
+        return Response(CompanySerializer(visible(Company.objects.order_by("name"), request), many=True).data)
     s = CompanySerializer(data=request.data)
     s.is_valid(raise_exception=True)
     s.save()
@@ -204,7 +208,7 @@ def accounts_production(request, period_id):
     out["trial_balance_version"] = tb.version
     notes = AccountsNotes.objects.filter(period=period).first()
     out["notes"] = _notes_dict(notes)
-    out["blockers"] = filing_blockers(notes, period.company.directors)
+    out["blockers"] = filing_blockers(notes, effective_directors(period))
     return Response(out)
 
 @api_view(["GET"])
@@ -267,13 +271,160 @@ def accounts_notes(request, period_id):
             vals["approved_on"] = dt
     if "signing_director" in d:
         v = (d["signing_director"] or "").strip()
-        if v and v not in period.company.directors:
-            return Response({"detail": "The signing director must be one of the directors on the company record."}, status=400)
+        if v and v not in effective_directors(period):
+            return Response({"detail": "The signing director must be one of the directors for this period (Details tab)."}, status=400)
         vals["signing_director"] = v
     n, _ = AccountsNotes.objects.update_or_create(period=period, defaults=vals)
     return Response(_notes_dict(n))
+TRADING_STATUSES = ("", "trading", "never_traded", "dormant")
+INCORPORATED_IN = ("", "england_and_wales", "wales", "scotland", "northern_ireland")
+GENDERS = ("", "male", "female")
+MANUAL_STATUSES = ("", "in_progress", "awaiting_approval", "approved")
+WORDING_KEYS = ("cover_sheet", "directors_report", "accountants_report")
+WORDING_LIMIT = 5000
+
+def effective_directors(period):
+    """Director names for this period: the Details tab list when saved, else the company record."""
+    from .models import PeriodDetails
+    d = PeriodDetails.objects.filter(period=period).first()
+    if d is not None and d.directors:
+        return [r["name"] for r in d.directors]
+    return list(period.company.directors)
 
 
+CONTENT_OPTIONS = ["cover_sheet", "table_of_contents", "company_information", "directors_report",
+                   "accountants_report", "detailed_income_statement", "draft_watermark"]
+
+
+@api_view(["GET", "PUT"])
+def period_details(request, period_id):
+    """Details tab: comparative period (read only), accountant, trading status, directors with dates."""
+    import datetime
+    from .models import PeriodDetails
+    period = get_object_or_404(Period, pk=period_id)
+    det = PeriodDetails.objects.filter(period=period).first()
+
+    def out(d):
+        saved = d.directors if d is not None and d.directors else None
+        directors = ([{"gender": "", **r} for r in saved] if saved is not None
+                     else [{"name": n, "appointed": "", "resigned": "", "gender": ""} for n in period.company.directors])
+        prior = period.prior_period
+        options = Period.objects.filter(company=period.company, end__lt=period.start).order_by("-end")
+        return {
+            "comparative": None if prior is None else {"start": str(prior.start), "end": str(prior.end)},
+            "prior_period_id": prior.id if prior else None,
+            "prior_options": [{"id": o.id, "start": str(o.start), "end": str(o.end)} for o in options],
+            "manual_status": d.manual_status if d else "",
+            "wording": {k: ((d.wording if d else {}) or {}).get(k, "") for k in WORDING_KEYS},
+            "accountant_name": d.accountant_name if d else "",
+            "accountant_address": d.accountant_address if d else "",
+            "trading_status": d.trading_status if d else "",
+            "wound_up": bool(d.wound_up) if d else False,
+            "incorporated_in": d.incorporated_in if d else "",
+            "company_secretary": d.company_secretary if d else "",
+            "standard": period.standard,
+            "directors": directors,
+            "directors_from_company_record": saved is None,
+            "contents": {k: bool((d.contents if d else {}).get(k, False)) for k in CONTENT_OPTIONS},
+        }
+
+    if request.method == "GET":
+        return Response(out(det))
+    d = request.data
+    vals = {}
+    for k, limit in (("accountant_name", 200), ("accountant_address", 500), ("company_secretary", 200)):
+        if k in d:
+            v = (d[k] or "").strip() if isinstance(d[k], str) or d[k] is None else None
+            if v is None or len(v) > limit:
+                return Response({"detail": f"{k} must be text of at most {limit} characters."}, status=400)
+            vals[k] = v
+    if "trading_status" in d:
+        v = d["trading_status"] or ""
+        if v not in TRADING_STATUSES:
+            return Response({"detail": "trading_status must be trading, never_traded, dormant or empty."}, status=400)
+        vals["trading_status"] = v
+    if "wound_up" in d:
+        if not isinstance(d["wound_up"], bool):
+            return Response({"detail": "wound_up must be true or false."}, status=400)
+        vals["wound_up"] = d["wound_up"]
+    if "incorporated_in" in d:
+        v = d["incorporated_in"] or ""
+        if v not in INCORPORATED_IN:
+            return Response({"detail": "incorporated_in must be one of: " + ", ".join(x for x in INCORPORATED_IN if x) + "."}, status=400)
+        vals["incorporated_in"] = v
+    if "manual_status" in d:
+        v = d["manual_status"] or ""
+        if v not in MANUAL_STATUSES:
+            return Response({"detail": "manual_status must be in_progress, awaiting_approval, approved or empty."}, status=400)
+        vals["manual_status"] = v
+    if "wording" in d:
+        w = d["wording"]
+        if not isinstance(w, dict) or any(k not in WORDING_KEYS or not isinstance(v, str) for k, v in w.items()):
+            return Response({"detail": "wording must be text for: " + ", ".join(WORDING_KEYS) + "."}, status=400)
+        if any(len(v) > WORDING_LIMIT for v in w.values()):
+            return Response({"detail": f"Each wording must be at most {WORDING_LIMIT} characters."}, status=400)
+        cur = dict((det.wording if det else {}) or {})
+        cur.update({k: v.strip() for k, v in w.items()})
+        vals["wording"] = cur
+    if "prior_period_id" in d:
+        pid = d["prior_period_id"]
+        if pid is None:
+            period.prior_period = None
+        else:
+            prior = Period.objects.filter(pk=pid if isinstance(pid, int) and not isinstance(pid, bool) else -1).first()
+            if prior is None or prior.company_id != period.company_id or prior.end >= period.start:
+                return Response({"detail": "The comparative period must be an earlier period of the same company."}, status=400)
+            period.prior_period = prior
+            period.is_first_period = False
+        period.save(update_fields=["prior_period", "is_first_period", "updated_at"])
+        
+    if "standard" in d:
+        from .models import Standard
+        if d["standard"] not in Standard.values:
+            return Response({"detail": "standard must be one of: " + ", ".join(Standard.values) + "."}, status=400)
+        if d["standard"] != period.standard:
+            period.standard = d["standard"]
+            period.save(update_fields=["standard", "updated_at"])
+    if "contents" in d:
+        c = d["contents"]
+        if not isinstance(c, dict) or any(k not in CONTENT_OPTIONS or not isinstance(v, bool) for k, v in c.items()):
+            return Response({"detail": "contents must be true/false values for: " + ", ".join(CONTENT_OPTIONS) + "."}, status=400)
+        vals["contents"] = {k: bool(c.get(k, False)) for k in CONTENT_OPTIONS}
+    if "directors" in d:
+        if not isinstance(d["directors"], list):
+            return Response({"detail": "directors must be a list."}, status=400)
+        rows, seen = [], set()
+        for i, r in enumerate(d["directors"], start=1):
+            if not isinstance(r, dict):
+                return Response({"detail": f"Director {i} is not valid."}, status=400)
+            name = (r.get("name") or "").strip()
+            if not name:
+                return Response({"detail": f"Director {i} needs a name."}, status=400)
+            if name in seen:
+                return Response({"detail": f"{name} is listed twice."}, status=400)
+            seen.add(name)
+            dates = {}
+            for k in ("appointed", "resigned"):
+                v = r.get(k) or ""
+                if v:
+                    try:
+                        dates[k] = datetime.date.fromisoformat(str(v))
+                    except ValueError:
+                        return Response({"detail": f"{name}: {k} must be a date like 2025-06-30."}, status=400)
+            a, rs = dates.get("appointed"), dates.get("resigned")
+            if a and a > period.end:
+                return Response({"detail": f"{name}: appointed after the period ended, so not a director in this period."}, status=400)
+            if rs and rs < period.start:
+                return Response({"detail": f"{name}: resigned before the period started, so not a director in this period."}, status=400)
+            if a and rs and rs < a:
+                return Response({"detail": f"{name}: the resignation date is before the appointment date."}, status=400)
+            g = r.get("gender") or ""
+            if g not in GENDERS:
+                return Response({"detail": f"{name}: gender must be male, female or empty."}, status=400)
+            rows.append({"name": name, "appointed": str(a) if a else "", "resigned": str(rs) if rs else "", "gender": g})
+        vals["directors"] = rows
+    det, _ = PeriodDetails.objects.update_or_create(period=period, defaults=vals)
+    return Response(out(det))
 @api_view(["GET"])
 def opening_values(request, period_id):
     """Opening pool values and losses for this period, from the saved computation of the period just before it."""
@@ -317,9 +468,23 @@ def period_detail(request, period_id):
                                                   "declared_at": decl.declared_at.isoformat()},
     })
 
-
+@api_view(["POST"])
+@permission_classes([IsAdminRole])
+def delete_period(request, period_id):
+    """Delete accounts (Admin only). The Admin must type the period end date, and filed or declared periods are refused."""
+    period = get_object_or_404(Period, pk=period_id)
+    if request.data.get("confirm") != str(period.end):
+        return Response({"detail": f"To confirm, type the period end date ({period.end})."}, status=400)
+    if period.declarations.filter(voided_at__isnull=True).exists():
+        return Response({"detail": "These accounts have a declaration on them, so they cannot be deleted."}, status=409)
+    if Period.objects.filter(prior_period=period).exists():
+        return Response({"detail": "A later period uses this one as its comparative. Change that period's comparative first."}, status=409)
+    company_id = period.company_id
+    period.delete()
+    return Response({"deleted": True, "company_id": company_id})
 @api_view(["GET"])
 def accounts(request):
     from .models import Account
-    return Response(list(Account.objects.order_by("code").values(
-        "code", "name", "group", "is_balance_sheet", "tax_flag")))
+    return Response(list(Account.objects.order_by("position", "code").values(
+        "code", "name", "group", "is_balance_sheet", "tax_flag", "section", "position",
+        heading=F("heading_frs105"))))

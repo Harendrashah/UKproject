@@ -6,6 +6,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from personal.models import TaxYear, Taxpayer
+from .access import is_admin, visible
 from .models import Company, Period
 
 PAGE_SIZES = (15, 25, 50, 100)
@@ -46,7 +47,7 @@ def clients(request):
     if status not in ("active", "all") + STATUSES:
         return Response({"detail": "Unknown status filter."}, status=400)
 
-    rows = [_company_row(c) for c in Company.objects.all()] + [_person_row(t) for t in Taxpayer.objects.all()]
+    rows = [_company_row(c) for c in visible(Company.objects.all(), request)] + [_person_row(t) for t in visible(Taxpayer.objects.all(), request)]
     if status == "active":
         rows = [r for r in rows if r["status"] != "former"]
     elif status != "all":
@@ -106,6 +107,12 @@ def company_detail(request, company_id):
             if len(ph) > 30:
                 return Response({"detail": "Phone number is too long."}, status=400)
             c.phone = ph
+        if "privacy" in data:
+            if not is_admin(request.user):
+                return Response({"detail": "Only an Admin can make a client private or public."}, status=403)
+            if data["privacy"] not in ("public", "private"):
+                return Response({"detail": "privacy must be public or private."}, status=400)
+            c.privacy = data["privacy"]
         c.save()
     periods = []
     for p in c.periods.order_by("-end"):
@@ -119,15 +126,17 @@ def company_detail(request, company_id):
 @api_view(["GET"])
 def home(request):
     recent = []
-    for p in Period.objects.select_related("company").order_by("-updated_at", "-id")[:8]:
+    hidden = Company.objects.none() if is_admin(request.user) else Company.objects.filter(privacy="private")
+    for p in Period.objects.select_related("company").exclude(company__in=hidden).order_by("-updated_at", "-id")[:8]:
         recent.append({"client_code": p.company.client_code, "company_id": p.company_id, "client": p.company.name,
                        "period_id": p.id, "year_end": _iso(p.end), "stage": _period_stage(p)["accounts_stage"],
                        "last_accessed": p.updated_at.isoformat() if p.updated_at else None})
-    latest = TaxYear.objects.order_by("-start_year").values_list("start_year", flat=True).first()
+    years = TaxYear.objects.all() if is_admin(request.user) else TaxYear.objects.exclude(taxpayer__privacy="private")
+    latest = years.order_by("-start_year").values_list("start_year", flat=True).first()
     sa = None
     if latest is not None:
-        counts = Counter(TaxYear.objects.filter(start_year=latest).values_list("status", flat=True))
+        counts = Counter(years.filter(start_year=latest).values_list("status", flat=True))
         sa = {"label": f"{latest}/{str(latest + 1)[2:]}", "counts": dict(counts), "total": sum(counts.values())}
-    return Response({"clients": {"companies": Company.objects.exclude(client_status="former").count(),
-                                 "people": Taxpayer.objects.exclude(client_status="former").count()},
+    return Response({"clients": {"companies": visible(Company.objects, request).exclude(client_status="former").count(),
+                                 "people": visible(Taxpayer.objects, request).exclude(client_status="former").count()},
                      "recent_accounts": recent, "self_assessment": sa})

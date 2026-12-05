@@ -7,6 +7,7 @@ from rest_framework import status
 from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
+from filing.access import visible
 
 from .calc import CalcError, compute_income_tax, money
 from .entries import TYPES, check_entries
@@ -21,7 +22,7 @@ from .other_taxes import cgt, hicbc, nic, payments_on_account, property_profit, 
 @api_view(["GET", "POST"])
 def taxpayers(request):
     if request.method == "GET":
-        return Response(TaxpayerSerializer(Taxpayer.objects.order_by("name"), many=True).data)
+        return Response(TaxpayerSerializer(visible(Taxpayer.objects.order_by("name"), request), many=True).data)
     s = TaxpayerSerializer(data=request.data)
     s.is_valid(raise_exception=True)
     s.save()
