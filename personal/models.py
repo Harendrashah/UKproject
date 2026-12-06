@@ -68,3 +68,22 @@ class IncomeEntry(models.Model):
 
     class Meta:
         ordering = ["position", "id"]
+
+
+
+class RuleSet(models.Model):
+    """One row of tax rates for one kind of rule and one tax year. Edited by an Admin; the calculations read it, never a code constant."""
+    kind = models.CharField(max_length=20)          # income_tax | nic | student_loan | blind_allowance | hicbc | cgt
+    start_year = models.PositiveSmallIntegerField()  # tax year start, 2025 = 2025-26
+    values = models.JSONField(default=dict)
+    source = models.CharField(max_length=500, blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+    confirmed = models.BooleanField(default=False)   # an Admin checked the values against the source; unconfirmed rows block calculations
+    version = models.PositiveIntegerField(default=1)
+    history = models.JSONField(default=list, blank=True)   # earlier versions, newest last
+    updated_by = models.CharField(max_length=150, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("kind", "start_year")
+        ordering = ["kind", "-start_year"]

@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from .entries import valid_nino
 from .models import TaxYear, Taxpayer
-from .rules import RULES
+# from .rules import RULES
 
 
 class TaxpayerSerializer(serializers.ModelSerializer):

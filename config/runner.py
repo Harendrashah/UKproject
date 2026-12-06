@@ -9,4 +9,5 @@ class AuthedTestRunner(DiscoverRunner):
         from django.test import testcases
         from users.testing import AuthedClient, patch_api_client
         testcases.SimpleTestCase.client_class = AuthedClient
+        testcases.SimpleTestCase.databases = {"default"}   # the tax rates are read from the database, which the migration fills
         patch_api_client()
