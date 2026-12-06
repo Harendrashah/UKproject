@@ -129,3 +129,31 @@ class RulesApiTests(TestCase):
         self.assertEqual(self.client.get("/api/v1/rules/nope/2025").status_code, 404)
         self.assertEqual(self.put(sl_body(), "/api/v1/rules/student_loan/1999").status_code, 400)
         self.assertEqual(self.client.get("/api/v1/rules/student_loan/2010").status_code, 404)
+
+class LoadCheckedRatesTests(TestCase):
+    def run_cmd(self):
+        from io import StringIO
+        from django.core.management import call_command
+        out = StringIO()
+        call_command("load_checked_rates", stdout=out)
+        return out.getvalue()
+
+    def test_rows_are_added_unconfirmed_and_block_use(self):
+        self.assertIn("11 rate rows added", self.run_cmd())
+        self.assertFalse(RuleSet.objects.filter(updated_by="load_checked_rates", confirmed=True).exists())
+        with self.assertRaises(RulesNotLoaded):
+            rules_for(2026)
+        with self.assertRaises(RulesNotLoaded):
+            student_loan_for(2022)
+
+    def test_second_run_changes_nothing_and_existing_rows_are_kept(self):
+        RuleSet.objects.create(kind="hicbc", start_year=2022, values={"threshold": "1.00", "per_step": "1.00"}, source=SRC, confirmed=True)
+        self.run_cmd()
+        self.assertEqual(RuleSet.objects.get(kind="hicbc", start_year=2022).values["threshold"], "1.00")
+        self.assertIn("0 rate rows added", self.run_cmd())
+
+    def test_confirming_a_loaded_row_makes_it_usable(self):
+        self.run_cmd()
+        RuleSet.objects.filter(kind__in=("student_loan", "hicbc"), start_year=2022).update(confirmed=True)
+        self.assertEqual(student_loan_for(2022)["plan1"], 20195)
+        self.assertEqual(hicbc_for(2022), (50000, 100))
