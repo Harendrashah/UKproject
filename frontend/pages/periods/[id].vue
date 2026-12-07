@@ -375,6 +375,7 @@ const longDate = iso => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en
 // ---- View tab: which accounts to show ----
 const viewType = ref('full')      // full | filleted
 const viewFormat = ref('html')
+function printAccounts() { window.print() }
 const fullPeriodEnd = computed(() => detail.value ? longDate(detail.value.period.end) : '')
 const showComp = computed(() => det.contents.show_comparatives !== false)
 const ixText = computed(() => {
@@ -827,9 +828,10 @@ onMounted(load)
         <label class="small" style="margin:0">Type: <select v-model="viewType" style="width:auto;display:inline-block">
           <option value="full">Full accounts (for members &amp; HMRC)</option><option value="filleted">Filleted accounts (for Companies House)</option></select></label>
         <label class="small" style="margin:0">Format: <select v-model="viewFormat" style="width:auto;display:inline-block">
-          <option value="html">HTML preview</option><option value="pdf" disabled>PDF (not built yet)</option><option value="ixbrl" disabled>iXBRL (not built yet)</option><option value="ixbrl_tagged" disabled>iXBRL with tagged facts highlighted (not built yet)</option></select></label>
+          <option value="html">HTML preview</option><option value="pdf">PDF (print or save as PDF)</option><option value="ixbrl" disabled>iXBRL (not built yet)</option><option value="ixbrl_tagged" disabled>iXBRL with tagged facts highlighted (not built yet)</option></select></label>
         <span class="spacer"></span>
         <button class="primary" :disabled="accLoading || dirty || !detail.version" @click="produceAccounts">{{ accLoading ? 'Preparing…' : 'Refresh' }}</button>
+        <button v-if="viewFormat === 'pdf'" class="primary" :disabled="!acc" @click="printAccounts">Print / Save as PDF</button>
         <button disabled title="iXBRL output is not built yet">Download iXBRL</button>
       </div>
       <p v-if="dirty" class="small muted">Save the trial balance first.</p>
@@ -847,7 +849,7 @@ onMounted(load)
             <h4>Contents</h4>
             <p v-if="det.contents.company_information">Company information</p><p v-if="det.contents.directors_report">Directors' report</p><p v-if="det.contents.accountants_report">Accountants' report</p>
             <p v-if="viewType === 'full'">Profit and loss account</p><p>Balance sheet</p><p>Notes to the accounts</p>
-            <p class="small" style="color:#666">Page numbers are added when PDF output is built.</p></div>
+            <p class="small" style="color:#666">Page numbers are not added yet.</p></div>
           <div v-if="det.contents.company_information" class="page"><div v-if="det.contents.draft_watermark" class="wm">DRAFT</div>
             <h4>Company information</h4>
             <table><tbody>
@@ -1133,5 +1135,16 @@ onMounted(load)
   .facts { grid-template-columns: 1fr; }
   .head, .line { grid-template-columns: 1fr 100px 100px; }
   .head.dc, .line.dc { grid-template-columns: 1fr repeat(4, 80px); }
+}
+</style>
+
+<style>
+@media print {
+  body * { visibility: hidden; }
+  .paper, .paper * { visibility: visible; }
+  .paper { position: absolute; left: 0; top: 0; width: 100%; background: #fff; padding: 0; }
+  .paper .page { width: auto; margin: 0; padding: 20mm 18mm; min-height: 0; page-break-after: always; break-after: page; box-shadow: none; }
+  .paper .page:last-child { page-break-after: auto; break-after: auto; }
+  @page { size: A4; margin: 0; }
 }
 </style>

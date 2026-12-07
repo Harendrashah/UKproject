@@ -295,3 +295,37 @@ class CgtMixedRatesTests(TestCase):
         v = {"exempt": "3000", "lower": "0.18", "higher": "0.24", "res_lower": "0.18"}
         body = json.dumps({"values": v, "source": SRC, "confirmed": True})
         self.assertEqual(self.client.put("/api/v1/rules/cgt/2027", body, content_type="application/json").status_code, 400)
+
+
+class CgtLossesBroughtForwardTests(TestCase):
+    def run_cgt(self, gains, losses="0", bf="0", income="50000"):
+        from decimal import Decimal as D
+        from personal.other_taxes import cgt
+        return cgt(2024, D(income), D("37700"), D(gains), D(losses), True, D("0"), D("0"), D(bf))
+
+    def test_brought_forward_losses_only_bring_gain_down_to_the_exempt_amount(self):
+        from decimal import Decimal as D
+        # gains 10,000, exempt 3,000: only 7,000 of the 20,000 brought forward is used, 13,000 carried on
+        r = self.run_cgt("10000", bf="20000")
+        self.assertEqual(r["losses_bf_used"], D("7000"))
+        self.assertEqual(r["loss_carried_forward"], D("13000"))
+        self.assertEqual(r["tax"], D("0.00"))
+
+    def test_losses_of_the_year_are_used_first_in_full(self):
+        from decimal import Decimal as D
+        # gains 10,000, losses of the year 8,000 -> 2,000 left, below the exempt amount, so no brought forward loss is used
+        r = self.run_cgt("10000", losses="8000", bf="5000")
+        self.assertEqual(r["losses_bf_used"], D("0"))
+        self.assertEqual(r["loss_carried_forward"], D("5000"))
+
+    def test_partly_used_brought_forward_loss_leaves_taxable_gain(self):
+        from decimal import Decimal as D
+        # gains 20,000, bf 5,000, exempt 3,000: 5,000 used, 12,000 taxed at 24%
+        r = self.run_cgt("20000", bf="5000")
+        self.assertEqual(r["losses_bf_used"], D("5000"))
+        self.assertEqual(r["tax"], D("2880.00"))
+
+    def test_negative_brought_forward_loss_is_refused(self):
+        from personal.calc import CalcError
+        with self.assertRaises(CalcError):
+            self.run_cgt("1000", bf="-1")

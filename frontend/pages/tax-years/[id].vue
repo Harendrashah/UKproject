@@ -53,7 +53,7 @@ const totals = computed(() => {
   rows.value.forEach((r, i) => {
     const a = toPence(r.amount), t = toPence(r.tax_deducted)
     if (a === null || t === null) { bad.add(i); return }
-    if (['gift_aid', 'pension_relief_at_source', 'student_loan_paye', 'child_benefit', 'capital_gains', 'capital_losses'].includes(r.type)) { paid += t; return }   // not income
+    if (['gift_aid', 'pension_relief_at_source', 'student_loan_paye', 'child_benefit', 'capital_gains', 'capital_gains_res', 'capital_gains_early', 'capital_losses', 'capital_losses_bf'].includes(r.type)) { paid += t; return }   // not income
     income += (r.type === 'employment_expenses' || r.type === 'self_employment_expenses' || r.type === 'property_expenses') ? -a : a
     paid += t
   })

@@ -23,6 +23,7 @@ TYPES = {
     "capital_gains_res": ("Capital gains in the year: residential property (before losses)", "cgt_gain_res", False),
     "capital_gains_early": ("Capital gains at the earlier rates: other assets sold before the mid-year rate change (2024-25: before 30 October 2024)", "cgt_gain_early", False),
     "capital_losses": ("Capital losses in the year", "cgt_loss", False),
+    "capital_losses_bf": ("Capital losses brought forward from earlier years (already reported to HMRC)", "cgt_loss_bf", False),
     "property_income": ("UK property rental income (gross)", "prop_income", False),
     "property_expenses": ("UK property allowable expenses (not mortgage interest)", "prop_expense", False),
     "student_loan_paye": ("Student loan already deducted by employer", "sl_paye", False),
@@ -50,7 +51,7 @@ def check_entries(entries):
     """entries: list of dicts type/description/amount/tax_deducted (raw). Returns (issues, totals)."""
     issues = []
     ns = sv = dv = paid = D("0.00")
-    se_t = se_e = sl = ga = pn = cb = cg = cg_res = cg_early = cl = pi = pe = D("0.00")
+    se_t = se_e = sl = ga = pn = cb = cg = cg_res = cg_early = cl = cl_bf = pi = pe = D("0.00")
     for i, e in enumerate(entries, start=1):
         t = e.get("type")
         if t not in TYPES:
@@ -94,6 +95,8 @@ def check_entries(entries):
             cg_early += amount
         elif group == "cgt_loss":
             cl += amount
+        elif group == "cgt_loss_bf":
+            cl_bf += amount
         elif group == "child_benefit":
             cb += amount
         elif group == "gift_aid":
@@ -105,6 +108,6 @@ def check_entries(entries):
         paid += tax
     if ns < 0:
         issues.append(Issue("DI_EXPENSES_EXCEED_INCOME", "Employment expenses are more than the income they relate to."))
-    return issues, {"non_savings": ns, "savings": sv, "dividends": dv, "tax_paid": paid, "prop_income": pi, "prop_expenses": pe, "cgt_gains": cg, "cgt_gains_res": cg_res, "cgt_gains_early": cg_early, "cgt_losses": cl,
+    return issues, {"non_savings": ns, "savings": sv, "dividends": dv, "tax_paid": paid, "prop_income": pi, "prop_expenses": pe, "cgt_gains": cg, "cgt_gains_res": cg_res, "cgt_gains_early": cg_early, "cgt_losses": cl, "cgt_losses_bf": cl_bf,
                     "child_benefit": cb,"gift_aid_net": ga, "pension_net": pn,
                     "se_turnover": se_t, "se_expenses": se_e, "student_loan_paye": sl}
