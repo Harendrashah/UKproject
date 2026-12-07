@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views, clients
+from . import views, clients, accountants
 
 urlpatterns = [
     path("companies", views.create_company),
@@ -18,6 +18,8 @@ urlpatterns = [
     path("periods/<int:period_id>/accounts", views.accounts_production),
     path("periods/<int:period_id>/accounts-notes", views.accounts_notes),
     path("periods/<int:period_id>/review", views.review),
+    path("accountants", accountants.accountants),
+    path("accountants/<int:accountant_id>", accountants.accountant_detail),
     path("periods/<int:period_id>/details", views.period_details),
     path("periods/<int:period_id>/delete", views.delete_period),
 ]

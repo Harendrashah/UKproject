@@ -55,7 +55,7 @@ class RulesApiTests(TestCase):
     def test_index_lists_kinds_and_years(self):
         j = self.client.get("/api/v1/rules").json()
         self.assertTrue(j["can_edit"])
-        self.assertEqual({k["kind"] for k in j["kinds"]}, {"income_tax", "nic", "student_loan", "blind_allowance", "hicbc", "cgt"})
+        self.assertEqual({k["kind"] for k in j["kinds"]}, {"income_tax", "nic", "student_loan", "blind_allowance", "hicbc", "cgt", "corporation_tax", "allowances"})
         self.assertEqual([y["year"] for y in j["years"]["income_tax"]], [2025, 2024, 2023])
 
     def test_admin_adds_a_new_year_and_the_calculation_uses_it(self):
@@ -157,3 +157,141 @@ class LoadCheckedRatesTests(TestCase):
         RuleSet.objects.filter(kind__in=("student_loan", "hicbc"), start_year=2022).update(confirmed=True)
         self.assertEqual(student_loan_for(2022)["plan1"], 20195)
         self.assertEqual(hicbc_for(2022), (50000, 100))
+
+
+
+class CorporationTaxRatesTests(TestCase):
+    """Corporation Tax rates come from the rates table, per financial year, and an Admin can change them without code edits."""
+
+    def put(self, year, values, confirmed=True):
+        body = json.dumps({"values": values, "source": SRC, "confirmed": confirmed})
+        return self.client.put(f"/api/v1/rules/corporation_tax/{year}", body, content_type="application/json")
+
+    def charge(self, start, end, ttp):
+        from decimal import Decimal as D
+        from filing.tax import compute_charge
+        return compute_charge(start, end, D(ttp), 0, D("0")).tax
+
+    def test_starting_rows_are_there(self):
+        self.assertTrue(RuleSet.objects.filter(kind="corporation_tax", start_year=2022, confirmed=True).exists())
+        row = RuleSet.objects.get(kind="corporation_tax", start_year=2023)
+        self.assertEqual(row.values["main_rate"], "0.25")
+        self.assertEqual(row.values["upper_limit"], "250000.00")
+
+    def test_new_year_changes_tax_and_old_year_keeps_its_rate(self):
+        from datetime import date
+        from decimal import Decimal as D
+        before = self.charge(date(2026, 4, 1), date(2027, 3, 31), "300000")
+        self.assertEqual(before, D("75000.00"))
+        r = self.put(2026, {"flat": True, "main_rate": "0.30"})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(self.charge(date(2026, 4, 1), date(2027, 3, 31), "300000"), D("90000.00"))
+        self.assertEqual(self.charge(date(2025, 4, 1), date(2026, 3, 31), "300000"), D("75000.00"))
+
+    def test_unconfirmed_row_blocks_the_calculation(self):
+        from datetime import date
+        from filing.tax import TaxError
+        self.put(2026, {"flat": True, "main_rate": "0.30"}, confirmed=False)
+        with self.assertRaises(TaxError):
+            self.charge(date(2026, 4, 1), date(2027, 3, 31), "1000")
+
+    def test_bad_rows_refused(self):
+        full = {"flat": False, "main_rate": "0.25", "small_rate": "0.19", "lower_limit": "50000", "upper_limit": "250000", "mr_fraction": "0.015"}
+        for bad in ({"small_rate": "0.30"}, {"lower_limit": "300000"}, {"main_rate": "1.5"}, {"mr_fraction": "x"}):
+            self.assertEqual(self.put(2026, dict(full, **bad)).status_code, 400, bad)
+        self.assertEqual(self.put(2026, full).status_code, 200)
+
+    def test_staff_cannot_change(self):
+        body = json.dumps({"values": {"flat": True, "main_rate": "0.3"}, "source": SRC, "confirmed": True})
+        r = self.client.put("/api/v1/rules/corporation_tax/2026", body, content_type="application/json", **staff_header())
+        self.assertEqual(r.status_code, 403)\
+
+
+class AllowancesAndPlan5Tests(TestCase):
+    """Allowances, limits and student loan rates are rows per tax year, not code, and Plan 5 is blocked until its threshold is entered."""
+
+    def put(self, kind, year, values, confirmed=True):
+        body = json.dumps({"values": values, "source": SRC, "confirmed": confirmed})
+        return self.client.put(f"/api/v1/rules/{kind}/{year}", body, content_type="application/json")
+
+    def test_starting_rows_keep_the_old_values(self):
+        v = RuleSet.objects.get(kind="allowances", start_year=2025).values
+        self.assertEqual((v["trading_allowance"], v["marriage_transfer"], v["class2_weeks"]), ("1000.00", "1260.00", 52))
+
+    def test_changing_one_year_leaves_other_years_alone(self):
+        from decimal import Decimal as D
+        from personal.other_taxes import se_profit
+        v = dict(RuleSet.objects.get(kind="allowances", start_year=2025).values, trading_allowance="2000")
+        self.assertEqual(self.put("allowances", 2026, v).status_code, 200)
+        self.assertEqual(se_profit(2026, D("5000"), D("0"), True)[0], D("3000"))
+        self.assertEqual(se_profit(2025, D("5000"), D("0"), True)[0], D("4000"))
+
+    def test_year_without_a_row_is_blocked(self):
+        from decimal import Decimal as D
+        from personal.other_taxes import se_profit
+        with self.assertRaises(RulesNotLoaded):
+            se_profit(2031, D("5000"), D("0"), True)
+
+    def test_bad_allowance_values_refused(self):
+        v = dict(RuleSet.objects.get(kind="allowances", start_year=2025).values)
+        for bad in ({"class2_weeks": 0}, {"class2_weeks": 54}, {"class2_weeks": "x"}, {"sl_rate": "1.5"}, {"trading_allowance": "-1"}):
+            self.assertEqual(self.put("allowances", 2026, dict(v, **bad)).status_code, 400, bad)
+
+    def test_plan5_blocked_until_threshold_entered_then_used(self):
+        from decimal import Decimal as D
+        from personal.calc import CalcError
+        from personal.other_taxes import student_loan
+        with self.assertRaises(CalcError):
+            student_loan(2025, D("40000"), "plan5", False, D("0"))
+        v = dict(RuleSet.objects.get(kind="student_loan", start_year=2025).values, plan5="25000")
+        self.assertEqual(self.put("student_loan", 2025, v).status_code, 200)
+        r = student_loan(2025, D("40000"), "plan5", False, D("0"))
+        self.assertEqual(r["total"], D("1350.00"))
+
+
+class CgtMixedRatesTests(TestCase):
+    """Capital Gains Tax with gains at different rates in one year (2024-25 and residential property)."""
+
+    def cgt(self, year, income, gains, losses, after=False, res="0", early="0"):
+        from decimal import Decimal as D
+        from personal.other_taxes import cgt
+        return cgt(year, D(income), D("37700"), D(gains), D(losses), after, D(res), D(early))
+
+    def test_hmrc_example_2024_25_higher_rate_taxpayer(self):
+        from decimal import Decimal as D
+        # HMRC SA108 notes: 5,000 before 30 Oct (20%) and 5,000 after (24%), exempt amount 3,000 -> 1,000 + 480
+        r = self.cgt(2024, "50000", "5000", "0", True, early="5000")
+        self.assertEqual(r["tax"], D("1480.00"))
+
+    def test_basic_band_goes_to_the_lowest_rate_gains_first(self):
+        from decimal import Decimal as D
+        # room 7,700. Exempt 3,000 comes off the 24% gains first: after = 2,000, early = 5,000.
+        # early 5,000 x 10% = 500, then 2,000 x 18% = 360
+        r = self.cgt(2024, "30000", "5000", "0", True, early="5000")
+        self.assertEqual(r["tax"], D("860.00"))
+        self.assertEqual(r["at_higher"], D("0"))
+
+    def test_other_assets_need_a_statement_when_rates_changed_mid_year(self):
+        from personal.calc import CalcError
+        with self.assertRaises(CalcError):
+            self.cgt(2024, "20000", "10000", "0", False)
+
+    def test_earlier_rates_need_a_saved_pair(self):
+        from personal.calc import CalcError
+        with self.assertRaises(CalcError):
+            self.cgt(2025, "20000", "0", "0", False, early="1000")
+
+    def test_residential_property_uses_its_own_rates_and_year_without_row_is_blocked(self):
+        from decimal import Decimal as D
+        body = json.dumps({"values": {"exempt": "6000", "lower": "0.10", "higher": "0.20", "res_lower": "0.18", "res_higher": "0.28"},
+                           "source": SRC, "confirmed": True})
+        self.assertEqual(self.client.put("/api/v1/rules/cgt/2023", body, content_type="application/json").status_code, 200)
+        # taxable income 50,000 (no basic band left): 16,000 residential - 6,000 exempt = 10,000 x 28%
+        self.assertEqual(self.cgt(2023, "50000", "0", "0", False, res="16000")["tax"], D("2800.00"))
+        with self.assertRaises(RulesNotLoaded):
+            self.cgt(2020, "50000", "1000", "0")
+
+    def test_bad_pairs_refused(self):
+        v = {"exempt": "3000", "lower": "0.18", "higher": "0.24", "res_lower": "0.18"}
+        body = json.dumps({"values": v, "source": SRC, "confirmed": True})
+        self.assertEqual(self.client.put("/api/v1/rules/cgt/2027", body, content_type="application/json").status_code, 400)

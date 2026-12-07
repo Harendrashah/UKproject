@@ -47,8 +47,8 @@ class TaxYearSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "taxpayer", "status", "label"]
 
     def validate_student_loan_plan(self, v):
-        if v not in ("none", "plan1", "plan2", "plan4"):
-            raise serializers.ValidationError("Choose none, plan1, plan2 or plan4. Plan 5 repayments are not supported for these tax years.")
+        if v not in ("none", "plan1", "plan2", "plan4", "plan5"):
+            raise serializers.ValidationError("Choose none, plan1, plan2, plan4 or plan5.")
         return v
 
     def validate_marriage_allowance(self, v):

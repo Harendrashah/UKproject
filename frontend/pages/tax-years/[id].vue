@@ -131,7 +131,7 @@ onMounted(load)
       <p class="small muted" style="margin-top:0">For self-employment, add lines "turnover" and "expenses" above. Trading allowance replaces expenses (up to £1,000).</p>
       <div class="grid">
         <div><label>Student loan plan</label>
-          <select v-model="settings.student_loan_plan"><option value="none">None</option><option value="plan1">Plan 1</option><option value="plan2">Plan 2</option><option value="plan4">Plan 4</option></select></div>
+          <select v-model="settings.student_loan_plan"><option value="none">None</option><option value="plan1">Plan 1</option><option value="plan2">Plan 2</option><option value="plan4">Plan 4</option><option value="plan5">Plan 5</option></select></div>
         <div><label>Postgraduate loan?</label>
           <select v-model="settings.postgraduate_loan"><option :value="false">No</option><option :value="true">Yes</option></select></div>
         <div><label>Claim trading allowance?</label>
@@ -142,7 +142,7 @@ onMounted(load)
           <select v-model="settings.blind_person"><option :value="false">No</option><option :value="true">Yes</option></select></div>
         <div><label>Claim property allowance?</label>
           <select v-model="settings.use_property_allowance"><option :value="false">No</option><option :value="true">Yes</option></select></div>
-        <div v-if="detail.tax_year.start_year === 2024"><label>Capital gains: all sold on or after 30 Oct 2024?</label>
+        <div v-if="detail.tax_year.start_year === 2024"><label>Capital gains on other assets: all sold on or after 30 Oct 2024? (if not, enter the earlier ones as "at the earlier rates")</label>
           <select v-model="settings.cgt_all_after_30_oct"><option :value="false">No / not sure</option><option :value="true">Yes</option></select></div>        
           <div><label>Marriage Allowance</label>
           <select v-model="settings.marriage_allowance"><option value="none">Not claimed</option><option value="giver">I give (transfer £1,260)</option><option value="receiver">I receive (tax reduction)</option></select></div>

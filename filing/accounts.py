@@ -70,7 +70,7 @@ def _totals(lines, accounts, use_prior):
     return pl, bs
 
 
-def _statements(pl, bs):
+def _statements(pl, bs, retained_from_pl=True):
     turnover, other = pl["turnover"], pl["other_income"]
     expenses = sum((pl[k] for k, _, kind in PL_HEADINGS if kind == "expense"), D("0.00"))
     profit = turnover + other - expenses
@@ -99,21 +99,23 @@ def build_accounts(period, lines, accounts):
     if all(l.get("prior_year") is not None for l in lines) and lines:
         cpl, cbs = _totals(lines, accounts, use_prior=True)
         cs = _statements(cpl, cbs)
+        # prior-year column of the TB holds last year's closing balances, so last year's profit is already in reserves
         comp = {"pl": cpl, "bs": cbs, "s": cs}
     else:
         flags.append("No comparative figures: a prior_year value is needed on every line, so the prior-year column is left out.")
     flags += [
         "REVIEW: FRS 105 micro-entity formats and headings were set up from the regulations as understood; an accountant must confirm "
-        "them, and confirm the company qualifies as a micro-entity (two of: turnover up to 1m, balance sheet total up to 500k, up to 10 employees).",
+        "them, and confirm the company qualifies as a micro-entity (two of three limits; the limits depend on the year the period begins, shown on the Details tab).",
         "REVIEW: the notes the micro-entity accounts need (average employees, off-balance-sheet, advances to directors) and the "
         "directors' statements are not produced yet.",
         "Profit for the year is the P&L total of the trial balance. It is added to reserves brought forward (reserves accounts in the TB).",
     ]
-
     def rows(table, cur, prior):
-        return [{"key": k, "label": label, "amount": str(_q(cur[k])),
-                 "prior": None if prior is None else str(_q(prior[k]))} for k, label, _ in table]
-
+        out = []
+        for k, label, _ in table:
+            out.append({"key": k, "label": label, "amount": str(_q(cur[k])),
+                        "prior": None if prior is None else str(_q(prior[k]))})
+        return out
     return {
         "standard": "FRS105",
         "period": {"start": str(period.start), "end": str(period.end)},

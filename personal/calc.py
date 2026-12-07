@@ -9,7 +9,7 @@ NOT yet: losses, CGT, HICBC, Married Couple's Allowance.
 from dataclasses import dataclass, field
 from decimal import Decimal as D, ROUND_CEILING, ROUND_HALF_UP
 
-from .rules import MARRIAGE_REDUCTION_RATE, MARRIAGE_TRANSFER, blind_allowance_for, rules_for
+from .rules import allowances_for, blind_allowance_for, rules_for
 
 PENCE = D("0.01")
 REGIONS = ("england_ni", "wales", "scotland")
@@ -110,9 +110,10 @@ def compute_income_tax(start_year, region, non_savings, savings, dividends, tax_
     if marriage == "giver":
         if total > r.personal_allowance:
             raise CalcError("Marriage Allowance cannot be given: total income is above the personal allowance.")
-        pa = max(D("0"), pa - MARRIAGE_TRANSFER)
-        extras["marriage_allowance_transferred_out"] = MARRIAGE_TRANSFER
-        notes.append("Marriage Allowance: £1,260 of the personal allowance is transferred to the partner.")
+        mt = allowances_for(start_year)["marriage_transfer"]
+        pa = max(D("0"), pa - mt)
+        extras["marriage_allowance_transferred_out"] = mt
+        notes.append(f"Marriage Allowance: £{mt:,.0f} of the personal allowance is transferred to the partner.")
     if blind:
         bpa = blind_allowance_for(start_year)
         pa = pa + bpa     # added after the taper: it is not reduced by high income
@@ -171,10 +172,11 @@ def compute_income_tax(start_year, region, non_savings, savings, dividends, tax_
     if marriage == "receiver":
         if taxable_total > basic_limit:
             raise CalcError("Marriage Allowance cannot be received: taxable income is above the basic rate limit (higher rate taxpayer).")
-        red = min(total_tax, MARRIAGE_TRANSFER * MARRIAGE_REDUCTION_RATE)
+        al = allowances_for(start_year)
+        red = min(total_tax, al["marriage_transfer"] * al["marriage_reduction_rate"])
         total_tax -= red
         extras["marriage_allowance_tax_reduction"] = red
-        notes.append("Marriage Allowance: tax reduction of 20% of £1,260 (up to £252), limited to the tax due. "
+        notes.append(f"Marriage Allowance: tax reduction of {al['marriage_reduction_rate']:.0%} of £{al['marriage_transfer']:,.0f} (up to £{al['marriage_transfer'] * al['marriage_reduction_rate']:,.0f}), limited to the tax due. "
                      "REVIEW: eligibility (born on or after 6 April 1935, partner's claim) is not checked.")
     notes.append("REVIEW: rounding of taxable income and tax by band to be aligned with HMRC's test case generator (TX.12).")
     return Result(

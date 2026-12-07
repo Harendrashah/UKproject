@@ -15,6 +15,7 @@ const inClients = computed(() => ['/clients', '/companies', '/individuals', '/ta
           <NuxtLink to="/" :class="{ on: route.path === '/' }">Home</NuxtLink>
           <NuxtLink to="/clients" :class="{ on: inClients }">Clients</NuxtLink>
           <NuxtLink to="/rates" :class="{ on: route.path.startsWith('/rates') }">Tax rates</NuxtLink>
+          <NuxtLink to="/accountants" :class="{ on: route.path.startsWith('/accountants') }">Accountants</NuxtLink>
           <NuxtLink v-if="auth.user.role === 'admin'" to="/users" :class="{ on: route.path.startsWith('/users') }">Users</NuxtLink>
           <NuxtLink v-if="auth.user.role === 'admin'" to="/audit" :class="{ on: route.path.startsWith('/audit') }">Audit log</NuxtLink>
         </nav>

@@ -83,7 +83,7 @@ onMounted(loadIndex)
         </div>
         <div class="grid" style="max-width:760px">
           <template v-for="f in kindInfo.fields" :key="f.key">
-            <div v-if="f.type === 'money' || f.type === 'rate'">
+            <div v-if="f.type === 'money' || f.type === 'rate' || f.type === 'int'">
               <label>{{ f.label }}</label>
               <input v-model="sel.values[f.key]" inputmode="decimal" :disabled="!canEdit" :aria-label="f.label">
             </div>

@@ -20,6 +20,7 @@ class RateRule:
     lower_limit: Decimal | None = None  # 12-month limits, before associated companies
     upper_limit: Decimal | None = None
     mr_fraction: Decimal | None = None  # marginal relief fraction
+    confirmed: bool = True    # False = an Admin has not yet checked this row; it blocks use
 
     @property
     def flat(self):
@@ -36,6 +37,13 @@ DEFAULT_RULES = (
 
 class TaxError(ValueError):
     """Unsupported or invalid input. The case is blocked, never guessed."""
+
+
+def load_rules():
+    """Corporation Tax rate rows saved on the Tax rates screen (one per financial year). DEFAULT_RULES above is only the seed data."""
+    from personal.rule_schema import build
+    from personal.models import RuleSet
+    return tuple(build("corporation_tax", r.start_year, r) for r in RuleSet.objects.filter(kind="corporation_tax"))
 
 
 def fy_start_of(d):
@@ -131,11 +139,15 @@ def _rule_for(fy, rules):
     applicable = [r for r in rules if r.fy_start <= fy]
     if not applicable:
         raise TaxError(f"No enacted rate rule covers the financial year starting {fy}.")
-    return max(applicable, key=lambda r: r.fy_start)
+    rule = max(applicable, key=lambda r: r.fy_start)
+    if not rule.confirmed:
+        raise TaxError(f"The Corporation Tax rates for the financial year starting {rule.fy_start} are saved but not confirmed. "
+                       "An Admin must check them against the source and confirm them on the Tax rates screen.")
+    return rule
 
 
 def compute_charge(start, end, taxable_profits, associated=0, exempt_distributions=D("0"),
-                   rules=DEFAULT_RULES):
+                   rules=None):
     """Tax charge for ONE CT accounting period (<= 12 months).
 
     taxable_profits: taxable total profits (TTP) for the whole period.
@@ -147,6 +159,8 @@ def compute_charge(start, end, taxable_profits, associated=0, exempt_distributio
         raise TaxError("Amounts must be Decimal.")
     if associated < 0:
         raise TaxError("Associated companies cannot be negative.")
+    if rules is None:
+        rules = load_rules()
     total_days = days_inclusive(start, end)
     if end < start:
         raise TaxError("Period end is before start.")
@@ -187,7 +201,7 @@ def compute_charge(start, end, taxable_profits, associated=0, exempt_distributio
                 method = "marginal"
                 gross = n * rule.main_rate
                 mr = rule.mr_fraction * (upper - a) * n / a
-                label = "25% less marginal relief"
+                label = f"{rule.main_rate:.0%} less marginal relief"
         tax = gross - mr
         parts.append(Part(cursor, part_end, days, n, a, lower, upper, method,
                           gross, mr, tax, label))
@@ -208,8 +222,10 @@ def compute_charge(start, end, taxable_profits, associated=0, exempt_distributio
 
 
 def compute_for_period_of_account(start, end, taxable_profits, associated=0,
-                                  exempt_distributions=D("0"), rules=DEFAULT_RULES):
+                                  exempt_distributions=D("0"), rules=None):
     """CT.2: one period of account -> one or two CT computations (profits apportioned by days)."""
+    if rules is None:
+        rules = load_rules()
     cts = split_into_ct_periods(start, end)
     total_days = days_inclusive(start, end)
     out = []

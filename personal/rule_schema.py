@@ -5,7 +5,8 @@ from .rules import NicRules, YearRules
 
 MONEY_MAX = D("1000000000")
 
-# (key, label, type)  type: money | rate | bool | bands
+# (key, label, type)  type: money | rate | int | bool | bands
+OPTIONAL = {("student_loan", "plan5"), ("cgt", "res_lower"), ("cgt", "res_higher"), ("cgt", "early_lower"), ("cgt", "early_higher")}   # may be left empty; using it then blocks the case
 KINDS = {
     "income_tax": ("Income tax", [
         ("personal_allowance", "Personal allowance £", "money"), ("taper_start", "Allowance reduces above income of £", "money"),
@@ -24,12 +25,32 @@ KINDS = {
         ("class2_compulsory", "Class 2 is compulsory", "bool")]),
     "student_loan": ("Student loan thresholds", [
         ("plan1", "Plan 1 annual threshold £", "money"), ("plan2", "Plan 2 annual threshold £", "money"),
-        ("plan4", "Plan 4 annual threshold £", "money"), ("postgraduate", "Postgraduate annual threshold £", "money")]),
+        ("plan4", "Plan 4 annual threshold £", "money"), ("plan5", "Plan 5 annual threshold £ (leave empty if not entered yet)", "money"),
+        ("postgraduate", "Postgraduate annual threshold £", "money")]),
+    "allowances": ("Other allowances and limits", [
+        ("trading_allowance", "Trading allowance £", "money"), ("property_allowance", "Property allowance £", "money"),
+        ("marriage_transfer", "Marriage Allowance amount transferred £", "money"),
+        ("marriage_reduction_rate", "Marriage Allowance tax reduction rate", "rate"),
+        ("poa_min", "No payments on account if the relevant amount is below £", "money"),
+        ("poa_source_limit", "No payments on account if more than this share was collected at source", "rate"),
+        ("sl_rate", "Student loan repayment rate (Plans 1, 2, 4, 5)", "rate"),
+        ("sl_rate_postgrad", "Postgraduate loan repayment rate", "rate"),
+        ("class2_weeks", "Weeks of Class 2 in a year", "int")]),
     "blind_allowance": ("Blind Person's Allowance", [("amount", "Allowance £", "money")]),
     "hicbc": ("High Income Child Benefit Charge", [
         ("threshold", "Charge starts at adjusted net income of £", "money"), ("per_step", "1% of Child Benefit for each £ over the threshold", "money")]),
+    "corporation_tax": ("Corporation Tax (financial year starting 1 April)", [
+        ("flat", "One rate for all profits (no small profits rate)", "bool"),
+        ("main_rate", "Main rate", "rate"), ("small_rate", "Small profits rate (not needed for a single rate)", "rate"),
+        ("lower_limit", "Lower profits limit £ (12 months, before associated companies)", "money"),
+        ("upper_limit", "Upper profits limit £ (12 months, before associated companies)", "money"),
+        ("mr_fraction", "Marginal relief fraction", "rate")]),
     "cgt": ("Capital Gains Tax", [
-        ("exempt", "Annual exempt amount £", "money"), ("lower", "Rate within the basic band", "rate"), ("higher", "Rate above the basic band", "rate")]),
+        ("exempt", "Annual exempt amount £", "money"), ("lower", "Rate within the basic band (other assets)", "rate"), ("higher", "Rate above the basic band (other assets)", "rate"),
+        ("res_lower", "Residential property: rate within the basic band (empty = same as other assets)", "rate"),
+        ("res_higher", "Residential property: rate above the basic band (empty = same as other assets)", "rate"),
+        ("early_lower", "Other assets before the mid-year rate change: rate within the basic band (empty = no change that year)", "rate"),
+        ("early_higher", "Other assets before the mid-year rate change: rate above the basic band (empty = no change that year)", "rate")]),
 }
 
 
@@ -56,9 +77,20 @@ def clean(kind, values):
     if not isinstance(values, dict):
         raise RuleError("values must be an object.")
     out = {}
-    for key, label, typ in KINDS[kind][1]:
+    fields = KINDS[kind][1]
+    if kind == "corporation_tax" and values.get("flat") is True:
+        fields = [f for f in fields if f[0] in ("flat", "main_rate")]
+    for key, label, typ in fields:
         v = values.get(key)
-        if typ == "money":
+        if (kind, key) in OPTIONAL and (v is None or str(v).strip() == ""):
+            out[key] = None
+            continue
+        if typ == "int":
+            d = _dec(v, label)
+            if d != d.to_integral_value() or d < 1 or d > 53:
+                raise RuleError(f"{label}: enter a whole number from 1 to 53.")
+            out[key] = int(d)
+        elif typ == "money":
             d = _dec(v, label)
             if d < 0 or d > MONEY_MAX or d != d.quantize(D("0.01")):
                 raise RuleError(f"{label}: must be 0 or more, with at most 2 decimal places.")
@@ -104,6 +136,14 @@ def clean(kind, values):
             if len({r["name"] for r in rows}) != len(rows):
                 raise RuleError("Scottish band names must be different.")
             out[key] = rows
+    if kind == "corporation_tax":
+        for k in ("small_rate", "lower_limit", "upper_limit", "mr_fraction"):
+            out.setdefault(k, None)
+        if not out["flat"]:
+            if D(out["small_rate"]) > D(out["main_rate"]):
+                raise RuleError("The small profits rate cannot be higher than the main rate.")
+            if D(out["lower_limit"]) >= D(out["upper_limit"]):
+                raise RuleError("The lower profits limit must be below the upper limit.")
     # checks across fields
     if kind == "income_tax":
         if not (D(out["ruk_basic"]) <= D(out["ruk_higher"]) <= D(out["ruk_additional"])):
@@ -112,6 +152,16 @@ def clean(kind, values):
             raise RuleError("The additional rate must start above the top of the basic band.")
     if kind == "nic" and D(out["class4_lower"]) >= D(out["class4_upper"]):
         raise RuleError("The Class 4 lower limit must be below the upper limit.")
+    if kind == "allowances":
+        for k in ("marriage_reduction_rate", "poa_source_limit", "sl_rate", "sl_rate_postgrad"):
+            if D(out[k]) > 1:
+                raise RuleError("Rates must be 1 or less (for example 0.09 for 9%).")
+    if kind == "cgt":
+        for a, b in (("res_lower", "res_higher"), ("early_lower", "early_higher")):
+            if (out[a] is None) != (out[b] is None):
+                raise RuleError("Enter both rates of a pair, or leave both empty.")
+        if D(out["lower"]) > D(out["higher"]):
+            raise RuleError("The rate within the basic band cannot be higher than the rate above it.")
     if kind == "hicbc" and D(out["per_step"]) <= 0:
         raise RuleError("The 1% step must be more than 0.")
     return out
@@ -134,13 +184,29 @@ def build(kind, year, row):
         return NicRules(year, d("class4_lower"), d("class4_upper"), d("class4_main_rate"), d("class4_upper_rate"),
                         d("class2_weekly"), d("class2_small_profits"), bool(v["class2_compulsory"]))
     if kind == "student_loan":
-        return {k: d(k) for k in ("plan1", "plan2", "plan4", "postgraduate")}
+        out = {k: d(k) for k in ("plan1", "plan2", "plan4", "postgraduate")}
+        out["plan5"] = None if v.get("plan5") in (None, "") else d("plan5")
+        return out
+    if kind == "allowances":
+        out = {k: d(k) for k in ("trading_allowance", "property_allowance", "marriage_transfer", "marriage_reduction_rate",
+                                 "poa_min", "poa_source_limit", "sl_rate", "sl_rate_postgrad")}
+        out["class2_weeks"] = int(v["class2_weeks"])
+        return out
     if kind == "blind_allowance":
         return d("amount")
     if kind == "hicbc":
         return (d("threshold"), d("per_step"))
     if kind == "cgt":
-        return {"exempt": d("exempt"), "lower": d("lower"), "higher": d("higher")}
+        o = lambda k: None if v.get(k) in (None, "") else D(v[k])
+        return {"exempt": d("exempt"), "lower": d("lower"), "higher": d("higher"),
+                "res": None if o("res_lower") is None else (o("res_lower"), o("res_higher")),
+                "early": None if o("early_lower") is None else (o("early_lower"), o("early_higher"))}
+    if kind == "corporation_tax":
+        from filing.tax import RateRule
+        from datetime import date
+        o = lambda k: None if v.get(k) is None else D(v[k])
+        return RateRule(date(year, 4, 1), main_rate=d("main_rate"), small_rate=o("small_rate"), lower_limit=o("lower_limit"),
+                        upper_limit=o("upper_limit"), mr_fraction=o("mr_fraction"), confirmed=row.confirmed)
     raise RuleError("Unknown kind of rule.")
 
 

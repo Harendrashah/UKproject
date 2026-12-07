@@ -1,11 +1,10 @@
 from rest_framework import status
-from rest_framework.decorators import api_view, parser_classes
 from rest_framework.decorators import api_view, parser_classes, permission_classes
-
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.response import Response
 from django.db.models import F
 from django.shortcuts import get_object_or_404
+
 from . import services
 from .models import Company, Period, SavedComputation
 from .serializers import CompanySerializer, PeriodSerializer
@@ -211,6 +210,7 @@ def accounts_production(request, period_id):
     out["blockers"] = filing_blockers(notes, effective_directors(period))
     return Response(out)
 
+
 @api_view(["GET"])
 def review(request, period_id):
     """Smart review: rule checks that point at things an accountant would look at first."""
@@ -232,6 +232,50 @@ def _notes_dict(n):
                 (str(getattr(n, k)) if k == "approved_on" else getattr(n, k))) for k in keys}
 
 
+NOTE_TEXT_LIMIT = 3000
+NOTE_ENTRY_SHAPE = {
+    "statutory": {"limited_by_guarantee": "bool", "registered_office": "text", "place_of_business": "text"},
+    "directors_advances": {"advances": "text", "guarantees": "text"},
+    "commitments": {"capital": "text", "other": "text", "contingent": "text"},
+    "employees_comparative": "int",
+}
+
+
+def _notes_payload(period, n):
+    """The Notes tab: the answers, the saved note screens, and the list of notes with their status.
+    A previous period's average employees is offered as a comparative but never copied in without a save (block, never guess)."""
+    from .models import AccountsNotes
+    out = _notes_dict(n)
+    entries = dict((n.entries if n else {}) or {})
+    prior = period.prior_period
+    pn = AccountsNotes.objects.filter(period=prior).first() if prior else None
+    prior_emp = pn.average_employees if pn else None
+    out["entries"] = entries
+    out["employees_comparative_suggested"] = prior_emp
+    out["company_defaults"] = {"company_number": period.company.number, "registered_office": period.company.registered_address}
+
+    def has_text(key):
+        return any(bool(v) for v in (entries.get(key) or {}).values())
+    emp_done = out["average_employees"] is not None
+    items = [
+        ("statutory", "Statutory information", "Required disclosure of legal form of entity etc.", True),
+        ("directors_advances", "Directors' advances, credits and guarantees",
+         "Entered" if has_text("directors_advances") else "Nothing entered", has_text("directors_advances")),
+        ("commitments", "Guarantees and other financial commitments",
+         "Entered" if has_text("commitments") else "Nothing entered", has_text("commitments")),
+        ("employees", "Average number of employees",
+         "Entered" if emp_done else ("Note copied from previous period. Please review." if prior_emp is not None else "Nothing entered"),
+         emp_done or prior_emp is not None),
+    ]
+    number, notes = 0, []
+    for key, title, status, counts in items:
+        if counts:
+            number += 1
+        notes.append({"key": key, "title": title, "content": status, "number": number if counts else None})
+    out["note_list"] = notes
+    return out
+
+
 @api_view(["GET", "PUT"])
 def accounts_notes(request, period_id):
     """Notes and directors' confirmations. Omitted or null fields stay 'not answered'."""
@@ -240,9 +284,42 @@ def accounts_notes(request, period_id):
     period = get_object_or_404(Period, pk=period_id)
     n = AccountsNotes.objects.filter(period=period).first()
     if request.method == "GET":
-        return Response(_notes_dict(n))
+        return Response(_notes_payload(period, n))
     d = request.data
     vals = {}
+    if "entries" in d:
+        e = d["entries"]
+        if not isinstance(e, dict) or any(k not in NOTE_ENTRY_SHAPE for k in e):
+            return Response({"detail": "entries may only hold: " + ", ".join(NOTE_ENTRY_SHAPE) + "."}, status=400)
+        cur = dict((n.entries if n else {}) or {})
+        for k, v in e.items():
+            if v is None:                      # Delete on the note screen: clears that note
+                cur.pop(k, None)
+                continue
+            shape = NOTE_ENTRY_SHAPE[k]
+            if shape == "int":
+                if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+                    return Response({"detail": f"{k} must be a whole number, 0 or more."}, status=400)
+                cur[k] = v
+                continue
+            if not isinstance(v, dict) or any(f not in shape for f in v):
+                return Response({"detail": f"{k} may only hold: " + ", ".join(shape) + "."}, status=400)
+            clean = {}
+            for f, kind in shape.items():
+                x = v.get(f)
+                if kind == "bool":
+                    if x is not None and not isinstance(x, bool):
+                        return Response({"detail": f"{k}.{f} must be true or false."}, status=400)
+                    clean[f] = bool(x)
+                else:
+                    if x is not None and not isinstance(x, str):
+                        return Response({"detail": f"{k}.{f} must be text."}, status=400)
+                    x = (x or "").strip()
+                    if len(x) > NOTE_TEXT_LIMIT:
+                        return Response({"detail": f"{k}.{f} must be at most {NOTE_TEXT_LIMIT} characters."}, status=400)
+                    clean[f] = x
+            cur[k] = clean
+        vals["entries"] = cur
     bools = ["no_advances_to_directors", "no_off_balance_sheet", "audit_exemption_claimed", "directors_acknowledge", "micro_regime_applied"]
     for k in bools:
         if k in d:
@@ -275,13 +352,16 @@ def accounts_notes(request, period_id):
             return Response({"detail": "The signing director must be one of the directors for this period (Details tab)."}, status=400)
         vals["signing_director"] = v
     n, _ = AccountsNotes.objects.update_or_create(period=period, defaults=vals)
-    return Response(_notes_dict(n))
+    return Response(_notes_payload(period, n))
+
+
 TRADING_STATUSES = ("", "trading", "never_traded", "dormant")
 INCORPORATED_IN = ("", "england_and_wales", "wales", "scotland", "northern_ireland")
 GENDERS = ("", "male", "female")
 MANUAL_STATUSES = ("", "in_progress", "awaiting_approval", "approved")
 WORDING_KEYS = ("cover_sheet", "directors_report", "accountants_report")
 WORDING_LIMIT = 5000
+
 
 def effective_directors(period):
     """Director names for this period: the Details tab list when saved, else the company record."""
@@ -293,7 +373,19 @@ def effective_directors(period):
 
 
 CONTENT_OPTIONS = ["cover_sheet", "table_of_contents", "company_information", "directors_report",
-                   "accountants_report", "detailed_income_statement", "draft_watermark"]
+                   "accountants_report", "detailed_income_statement", "draft_watermark", "show_comparatives"]
+# Ticked until switched off. The accountants' report and the draft watermark start unticked.
+CONTENT_DEFAULTS = {"show_comparatives": True, "cover_sheet": True, "table_of_contents": True, "company_information": True,
+                    "directors_report": True, "detailed_income_statement": True}
+FILING_RECORD_KEYS = ("companies_house_accepted_at", "hmrc_attached_at")
+
+
+def micro_thresholds(period_start):
+    """Micro-entity limits by the first day of the financial year (SI 2024/1303: new limits only for years beginning on or after 6 April 2025)."""
+    import datetime
+    if period_start >= datetime.date(2025, 4, 6):
+        return {"turnover": 1000000, "balance_sheet": 500000, "employees": 10, "basis": "financial years beginning on or after 6 April 2025"}
+    return {"turnover": 632000, "balance_sheet": 316000, "employees": 10, "basis": "financial years beginning before 6 April 2025"}
 
 
 @api_view(["GET", "PUT"])
@@ -325,7 +417,9 @@ def period_details(request, period_id):
             "standard": period.standard,
             "directors": directors,
             "directors_from_company_record": saved is None,
-            "contents": {k: bool((d.contents if d else {}).get(k, False)) for k in CONTENT_OPTIONS},
+            "contents": {k: bool((d.contents if d else {}).get(k, CONTENT_DEFAULTS.get(k, False))) for k in CONTENT_OPTIONS},
+            "filing_record": {k: ((d.filing_record if d else {}) or {}).get(k, "") for k in FILING_RECORD_KEYS},
+            "micro_thresholds": micro_thresholds(period.start),
         }
 
     if request.method == "GET":
@@ -377,7 +471,6 @@ def period_details(request, period_id):
             period.prior_period = prior
             period.is_first_period = False
         period.save(update_fields=["prior_period", "is_first_period", "updated_at"])
-        
     if "standard" in d:
         from .models import Standard
         if d["standard"] not in Standard.values:
@@ -389,7 +482,22 @@ def period_details(request, period_id):
         c = d["contents"]
         if not isinstance(c, dict) or any(k not in CONTENT_OPTIONS or not isinstance(v, bool) for k, v in c.items()):
             return Response({"detail": "contents must be true/false values for: " + ", ".join(CONTENT_OPTIONS) + "."}, status=400)
-        vals["contents"] = {k: bool(c.get(k, False)) for k in CONTENT_OPTIONS}
+        vals["contents"] = {k: bool(c.get(k, CONTENT_DEFAULTS.get(k, False))) for k in CONTENT_OPTIONS}
+    if "filing_record" in d:
+        fr = d["filing_record"]
+        if not isinstance(fr, dict) or any(k not in FILING_RECORD_KEYS for k in fr):
+            return Response({"detail": "filing_record may only hold: " + ", ".join(FILING_RECORD_KEYS) + "."}, status=400)
+        cur = dict((det.filing_record if det else {}) or {})
+        for k, v in fr.items():
+            v = (v or "")
+            if v:
+                try:
+                    datetime.datetime.fromisoformat(str(v))
+                except ValueError:
+                    return Response({"detail": f"{k} must be a date and time like 2026-08-04T13:00."}, status=400)
+            cur[k] = str(v)
+        cur["recorded_by"] = getattr(request.user, "username", "")
+        vals["filing_record"] = cur
     if "directors" in d:
         if not isinstance(d["directors"], list):
             return Response({"detail": "directors must be a list."}, status=400)
@@ -425,6 +533,8 @@ def period_details(request, period_id):
         vals["directors"] = rows
     det, _ = PeriodDetails.objects.update_or_create(period=period, defaults=vals)
     return Response(out(det))
+
+
 @api_view(["GET"])
 def opening_values(request, period_id):
     """Opening pool values and losses for this period, from the saved computation of the period just before it."""
@@ -468,6 +578,7 @@ def period_detail(request, period_id):
                                                   "declared_at": decl.declared_at.isoformat()},
     })
 
+
 @api_view(["POST"])
 @permission_classes([IsAdminRole])
 def delete_period(request, period_id):
@@ -482,6 +593,8 @@ def delete_period(request, period_id):
     company_id = period.company_id
     period.delete()
     return Response({"deleted": True, "company_id": company_id})
+
+
 @api_view(["GET"])
 def accounts(request):
     from .models import Account

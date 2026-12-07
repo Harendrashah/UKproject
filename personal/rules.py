@@ -51,21 +51,6 @@ class NicRules:
     class2_compulsory: bool          # False from 6 April 2024: no compulsory Class 2
 
 
-CLASS2_WEEKS = 52
-SL_RATES = {"plan1": D("0.09"), "plan2": D("0.09"), "plan4": D("0.09"), "postgraduate": D("0.06")}
-
-TRADING_ALLOWANCE = D("1000")
-POA_MIN = D("1000")           # no payments on account if last year's relevant amount is below this
-POA_SOURCE_LIMIT = D("0.80")  # ... or more than 80% was collected at source
-
-MARRIAGE_TRANSFER = D("1260")
-MARRIAGE_REDUCTION_RATE = D("0.20")      # tax reduction = 20% x 1,260 = 252
-PROPERTY_ALLOWANCE = D("1000")
-
-# 2024-25 is supported only when every disposal was on or after 30 October 2024 (single rate pair 18% / 24%).
-CGT_2024_AFTER_30_OCT = {"exempt": D("3000"), "lower": D("0.18"), "higher": D("0.24")}
-
-
 def _label(y):
     return f"{y}-{str(y + 1)[2:]}"
 
@@ -107,6 +92,15 @@ def student_loan_for(start_year):
     return build("student_loan", start_year, row)
 
 
+def allowances_for(start_year):
+    row = _row("allowances", start_year, "Allowances and limits")
+    if row is None:
+        raise RulesNotLoaded(f"Allowances and limits (trading and property allowance, Marriage Allowance, payments on account, student loan rates) "
+                             f"for {start_year}-{str(start_year + 1)[2:]} are not loaded yet, so this case is blocked.")
+    from .rule_schema import build
+    return build("allowances", start_year, row)
+
+
 def blind_allowance_for(start_year):
     row = _row("blind_allowance", start_year, "Blind Person's Allowance")
     if row is None:
@@ -123,15 +117,9 @@ def hicbc_for(start_year):
     return build("hicbc", start_year, row)
 
 
-def cgt_for(start_year, all_after_30_oct=False):
-    if start_year == 2024 and all_after_30_oct:
-        return CGT_2024_AFTER_30_OCT
-    if start_year == 2024:
-        raise RulesNotLoaded("Capital Gains Tax for 2024-25 has two rate periods. It is only supported when every disposal was on or after "
-                             "30 October 2024: tick that option on the tax year. Otherwise this case is blocked.")
+def cgt_for(start_year):
     row = _row("cgt", start_year, "Capital Gains Tax rates")
     if row is None:
-        raise RulesNotLoaded(f"Capital Gains Tax for {start_year}-{str(start_year + 1)[2:]} is not supported yet "
-                             "(2023-24 rates are not loaded), so this case is blocked.")
+        raise RulesNotLoaded(f"Capital Gains Tax rates for {start_year}-{str(start_year + 1)[2:]} are not loaded yet, so this case is blocked.")
     from .rule_schema import build
     return build("cgt", start_year, row)

@@ -59,12 +59,14 @@ class DetailsTests(TestCase):
         j = self.client.get(self.url).json()
         self.assertEqual((j["accountant_name"], j["trading_status"], j["accountant_address"]), ("Z & Co", "dormant", "2 Low Rd"))
 
-    def test_contents_default_off_and_saved(self):
+    def test_contents_default_ticked_and_saved(self):
         j = self.client.get(self.url).json()
         self.assertEqual(set(j["contents"]), {"cover_sheet", "table_of_contents", "company_information", "directors_report",
-                                               "accountants_report", "detailed_income_statement", "draft_watermark"})
-        self.assertFalse(any(j["contents"].values()))
-        r = self.put({"contents": {"cover_sheet": True, "draft_watermark": True}})
+                                               "accountants_report", "detailed_income_statement", "draft_watermark", "show_comparatives"})
+        # ticked from the start, as in IRIS: everything except the accountants' report and the draft watermark
+        self.assertEqual(sorted(k for k, v in j["contents"].items() if v),
+                         ["company_information", "cover_sheet", "detailed_income_statement", "directors_report", "show_comparatives", "table_of_contents"])
+        r = self.put({"contents": {"cover_sheet": True, "draft_watermark": True, "directors_report": False}})
         self.assertEqual(r.status_code, 200, r.content)
         j = self.client.get(self.url).json()
         self.assertTrue(j["contents"]["cover_sheet"])

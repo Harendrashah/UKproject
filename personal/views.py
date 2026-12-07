@@ -116,11 +116,11 @@ def calculate(request, tax_year_id):
             if ty.start_year == 2023:
                 raise CalcError("Self-employment for 2023-24 is blocked: it is the basis period reform transition year "
                                 "(profits may be adjusted for overlap). Not supported yet.")
-            profit, se = se_profit(totals["se_turnover"], totals["se_expenses"], ty.use_trading_allowance)
+            profit, se = se_profit(ty.start_year, totals["se_turnover"], totals["se_expenses"], ty.use_trading_allowance)
             ns = ns + profit
         prop = None
         if totals["prop_income"] or totals["prop_expenses"] or ty.use_property_allowance:
-            pprofit, prop = property_profit(totals["prop_income"], totals["prop_expenses"], ty.use_property_allowance)
+            pprofit, prop = property_profit(ty.start_year, totals["prop_income"], totals["prop_expenses"], ty.use_property_allowance)
             ns = ns + pprofit
         # Gift Aid and relief-at-source pension payments are made net of 20% basic rate tax; gross = net / 0.8
         gross_relief = money((totals["gift_aid_net"] + totals["pension_net"]) / D("0.8"))
@@ -134,7 +134,8 @@ def calculate(request, tax_year_id):
         hc = hicbc(ty.start_year, ani, totals["child_benefit"])
         from .rules import rules_for
         cg = cgt(ty.start_year, res.taxable["total"], rules_for(ty.start_year).basic_limit + gross_relief,
-                 totals["cgt_gains"], totals["cgt_losses"], ty.cgt_all_after_30_oct)
+                 totals["cgt_gains"], totals["cgt_losses"], ty.cgt_all_after_30_oct,
+                 totals["cgt_gains_res"], totals["cgt_gains_early"])
         poa = payments_on_account(ty.start_year, res.total_tax, n["class4"], totals["tax_paid"])
     except (CalcError, RulesNotLoaded) as e:
         return Response({"detail": str(e)}, status=422)

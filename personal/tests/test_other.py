@@ -7,20 +7,20 @@ from personal.other_taxes import nic, payments_on_account, se_profit, student_lo
 
 class OtherTaxTests(TestCase):
     def test_trading_allowance_partial(self):
-        p, d = se_profit(D("3000"), D("0"), True)
+        p, d = se_profit(2025, D("3000"), D("0"), True)
         self.assertEqual(p, D("2000"))
 
     def test_trading_allowance_full(self):
-        p, _ = se_profit(D("800"), D("0"), True)
+        p, _ = se_profit(2025, D("800"), D("0"), True)
         self.assertEqual(p, D("0"))
 
     def test_allowance_with_expenses_blocked(self):
         with self.assertRaises(CalcError):
-            se_profit(D("3000"), D("100"), True)
+            se_profit(2025, D("3000"), D("100"), True)
 
     def test_loss_blocked(self):
         with self.assertRaises(CalcError):
-            se_profit(D("1000"), D("2000"), False)
+            se_profit(2025, D("1000"), D("2000"), False)
 
     def test_class4_2024(self):
         # profit 60,000: 6% x (50,270-12,570)=2,262 ; 2% x 9,730=194.60 -> 2,456.60

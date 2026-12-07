@@ -123,7 +123,10 @@ class AccountsNotes(models.Model):
     micro_regime_applied = models.BooleanField(null=True, blank=True)
     approved_on = models.DateField(null=True, blank=True)
     signing_director = models.CharField(max_length=200, blank=True)
+    entries = models.JSONField(default=dict, blank=True)   # note screens: statutory / directors_advances / commitments / employees_comparative
     updated_at = models.DateTimeField(auto_now=True)
+
+
 class PeriodDetails(models.Model):
     """Per-period facts shown on the Details tab. Blank = not entered yet."""
     period = models.OneToOneField(Period, on_delete=models.CASCADE, related_name="details")
@@ -134,7 +137,20 @@ class PeriodDetails(models.Model):
     incorporated_in = models.CharField(max_length=20, blank=True, default="")  # england_and_wales | wales | scotland | northern_ireland | ""
     company_secretary = models.CharField(max_length=200, blank=True, default="")
     directors = models.JSONField(default=list, blank=True)                     # [{name, appointed, resigned, gender}], empty = use the company record
-    contents = models.JSONField(default=dict, blank=True)
+    contents = models.JSONField(default=dict, blank=True)                      # which optional parts to include, e.g. {"cover_sheet": true}
     manual_status = models.CharField(max_length=20, blank=True, default="")    # own progress note: in_progress | awaiting_approval | approved | "" (does not affect filing checks)
-    wording = models.JSONField(default=dict, blank=True)                       # custom text for cover_sheet / directors_report / accountants_report                      # which optional parts to include, e.g. {"cover_sheet": true}
+    wording = models.JSONField(default=dict, blank=True)                       # custom text for cover_sheet / directors_report / accountants_report
+    filing_record = models.JSONField(default=dict, blank=True)                 # filing outcomes recorded by hand (nothing is sent from here yet)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class Accountant(models.Model):
+    """A practice-level accountant that can be chosen on the Details tab. Only an Admin can add, change or remove one."""
+    name = models.CharField(max_length=200, unique=True)
+    address = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name

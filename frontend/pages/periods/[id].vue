@@ -89,6 +89,7 @@ async function load() {
   loadNotes()
   loadDetails()
 }
+
 // ---- paste a trial balance from the clipboard (copied from Excel) ----
 const paste = reactive({ open: false, text: '', errors: [], done: '' })
 function applyPaste() {
@@ -119,6 +120,7 @@ function applyPaste() {
   paste.done = `${todo.length} line(s) filled in. Check them, then Save changes.`
   paste.text = ''
 }
+
 // ---- layout: Profit & Loss / Balance Sheet, then sections ----
 const layout = computed(() => {
   const tops = [{ name: 'Profit & Loss', bs: false, sections: [] }, { name: 'Balance Sheet', bs: true, sections: [] }]
@@ -276,12 +278,20 @@ async function produceAccounts() {
 const notes = reactive({ average_employees: '', no_advances_to_directors: '', no_off_balance_sheet: '', audit_exemption_claimed: '',
   directors_acknowledge: '', micro_regime_applied: '', approved_on: '', signing_director: '' })
 const notesMsg = ref(null)
+const noteList = ref([])
+const noteEntries = ref({})
+const empSuggested = ref(null)
+const companyDefaults = ref({ company_number: '', registered_office: '' })
 const yesNoKeys = ['no_advances_to_directors', 'no_off_balance_sheet', 'audit_exemption_claimed', 'directors_acknowledge', 'micro_regime_applied']
 const confirmations = [['no_advances_to_directors', 'No advances, credits or guarantees to directors'], ['no_off_balance_sheet', 'No off-balance-sheet arrangements'], ['audit_exemption_claimed', 'Audit exemption claimed'], ['directors_acknowledge', 'Directors acknowledge their responsibilities'], ['micro_regime_applied', 'Accounts follow the micro-entity regime']]
 function fillNotes(n) {
   notes.average_employees = n.average_employees ?? ''
   notes.approved_on = n.approved_on ?? ''
   notes.signing_director = n.signing_director ?? ''
+  noteList.value = n.note_list || noteList.value
+  noteEntries.value = n.entries || {}
+  empSuggested.value = n.employees_comparative_suggested ?? null
+  companyDefaults.value = n.company_defaults || companyDefaults.value
   yesNoKeys.forEach(k => { notes[k] = n[k] === true ? 'yes' : n[k] === false ? 'no' : '' })
 }
 async function loadNotes() {
@@ -300,21 +310,121 @@ async function saveNotes() {
   notesMsg.value = { kind: 'ok', text: 'Saved.' }
   if (acc.value) await produceAccounts()
 }
+
+// ---- note screens (the pop-ups opened from the Notes tab) ----
+const note = reactive({ key: '', form: {}, msg: null })
+const NOTE_TITLES = { statutory: 'Statutory information note', directors_advances: "Directors' advances, credit and guarantees", commitments: 'Guarantees and other financial commitments', employees: 'Average number of employees' }
+function openNote(key) {
+  const e = noteEntries.value
+  note.msg = null; note.key = key
+  if (key === 'statutory') note.form = { limited_by_guarantee: !!(e.statutory || {}).limited_by_guarantee, registered_office: (e.statutory || {}).registered_office || companyDefaults.value.registered_office || '', place_of_business: (e.statutory || {}).place_of_business || '' }
+  else if (key === 'directors_advances') note.form = { advances: (e.directors_advances || {}).advances || '', guarantees: (e.directors_advances || {}).guarantees || '' }
+  else if (key === 'commitments') note.form = { capital: (e.commitments || {}).capital || '', other: (e.commitments || {}).other || '', contingent: (e.commitments || {}).contingent || '' }
+  else note.form = { average: notes.average_employees !== '' ? notes.average_employees : (empSuggested.value ?? ''), comparative: e.employees_comparative ?? empSuggested.value ?? '' }
+}
+async function putNote(body) {
+  note.msg = null
+  const r = await api(`/periods/${pid}/accounts-notes`, { method: 'PUT', body })
+  if (!r.ok) { note.msg = { kind: 'bad', text: r.data.detail || errText(r.data) }; return false }
+  fillNotes(r.data)
+  note.key = ''
+  if (acc.value) produceAccounts()
+  return true
+}
+async function saveNote() {
+  const k = note.key, f = note.form
+  if (k === 'employees') {
+    const num = v => (v === '' || v === null ? null : Number(v))
+    await putNote({ average_employees: num(f.average), entries: { employees_comparative: num(f.comparative) } })
+  } else await putNote({ entries: { [k]: { ...f } } })
+}
+async function deleteNote() {
+  if (note.key === 'employees') await putNote({ average_employees: null, entries: { employees_comparative: null } })
+  else await putNote({ entries: { [note.key]: null } })
+}
+
+// ---- trial balance: Format to preview (single column, or debit and credit columns) ----
+const tbFormat = ref('single')
+function dcVal(e, k, side) {
+  const p = signedPence(e[k])
+  if (!p) return ''
+  return side === 'd' ? (p > 0 ? show(p) : '') : (p < 0 ? show(-p) : '')
+}
+function dcSet(e, k, side, v) {
+  const p = signedPence(v)
+  if (p === null) return
+  const cur = signedPence(e[k]) || 0
+  let debit = cur > 0 ? cur : 0, credit = cur < 0 ? -cur : 0
+  if (side === 'd') debit = Math.abs(p); else credit = Math.abs(p)
+  e[k] = show(debit - credit)
+  dirty.value = true
+}
+
+// ---- Check & File: filing outcomes recorded by hand ----
+const filing = reactive({ ch: '', hmrc: '', msg: null })
+async function saveFilingRecord() {
+  filing.msg = null
+  const r = await api(`/periods/${pid}/details`, { method: 'PUT', body: { filing_record: { companies_house_accepted_at: filing.ch, hmrc_attached_at: filing.hmrc } } })
+  if (!r.ok) { filing.msg = { kind: 'bad', text: r.data.detail || errText(r.data) }; return }
+  fillDetails(r.data)
+  filing.msg = { kind: 'ok', text: 'Saved.' }
+}
+const fmtWhen = iso => { if (!iso) return ''; const [d, t] = iso.split('T'); return fmtDate(d) + (t ? ' at ' + t.slice(0, 5) : '') }
+const longDate = iso => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : ''
+
+// ---- View tab: which accounts to show ----
+const viewType = ref('full')      // full | filleted
+const viewFormat = ref('html')
+const fullPeriodEnd = computed(() => detail.value ? longDate(detail.value.period.end) : '')
+const showComp = computed(() => det.contents.show_comparatives !== false)
+const ixText = computed(() => {
+  const n = notes, c = detail.value.company
+  const countryName = (COUNTRIES.find(x => x[0] === det.incorporated_in) || ['', ''])[1]
+  const kind = /\b(ltd|limited|cyf)\.?$/i.test(c.name.trim()) ? 'a private company' : 'a company'
+  const gu = (noteEntries.value.statutory || {}).limited_by_guarantee ? 'limited by guarantee' : 'limited by shares'
+  const dirs = directorNames.value.length
+  return {
+    statutory: `${c.name} is ${kind}, ${gu}, registered in ${countryName || '[country not answered]'}, registration number ${c.number}.`,
+    audit: n.audit_exemption_claimed === 'yes' ? `For the year ending ${fullPeriodEnd.value} the company was entitled to exemption from audit under section 477 of the Companies Act 2006 relating to small companies. The members have not required the company to obtain an audit in accordance with section 476 of the Companies Act 2006.` : null,
+    ack: n.directors_acknowledge === 'yes' ? (dirs > 1 ? 'The directors acknowledge their responsibilities for complying with the requirements of the Act with respect to accounting records and the preparation of accounts.' : 'The director acknowledges their responsibilities for complying with the requirements of the Act with respect to accounting records and the preparation of accounts.') : null,
+    regime: n.micro_regime_applied === 'yes' ? 'These accounts have been prepared in accordance with the micro-entity provisions of the Companies Act 2006 and FRS 105, The Financial Reporting Standard applicable to the Micro-entities Regime.' : null,
+    filleted: 'The accounts have been delivered in accordance with the provisions applicable to companies subject to the small companies regime. The profit and loss account has not been delivered to the Registrar of Companies.',
+  }
+})
+
 // ---- details tab ----
-const det = reactive({ comparative: null, accountant_name: '', accountant_address: '', company_secretary: '', incorporated_in: '', trading_status: '', wound_up: false, standard: '', directors: [], from_company: true, contents: {}, manual_status: '', wording: {}, prior_period_id: null, prior_options: [] })
+const det = reactive({ comparative: null, accountant_name: '', accountant_address: '', company_secretary: '', incorporated_in: '', trading_status: '', wound_up: false, standard: '', directors: [], from_company: true, contents: {}, manual_status: '', wording: {}, prior_period_id: null, prior_options: [], micro: null, filing_record: {} })
 const COUNTRIES = [['', 'Not answered'], ['england_and_wales', 'England and Wales'], ['wales', 'Wales'], ['scotland', 'Scotland'], ['northern_ireland', 'Northern Ireland']]
-const CONTENT_ITEMS = [['cover_sheet', 'Cover sheet'], ['table_of_contents', 'Table of contents'], ['company_information', 'Company information'], ['directors_report', "Directors' report"], ['accountants_report', "Accountants' report"], ['detailed_income_statement', 'Detailed income statement'], ['draft_watermark', 'Mark draft accounts with watermark']]
+const CONTENT_ITEMS = [['cover_sheet', 'Cover sheet'], ['table_of_contents', 'Table of contents'], ['company_information', 'Company information'], ['directors_report', "Directors' report"], ['accountants_report', "Accountants' report"], ['detailed_income_statement', 'Detailed income statement'], ['draft_watermark', 'Mark draft accounts with watermark'], ['show_comparatives', 'Show comparatives column']]
 const detMsg = ref(null)
 function fillDetails(j) {
   det.comparative = j.comparative; det.accountant_name = j.accountant_name; det.accountant_address = j.accountant_address
   det.company_secretary = j.company_secretary; det.incorporated_in = j.incorporated_in; det.wound_up = j.wound_up; det.standard = j.standard
   det.trading_status = j.trading_status; det.directors = j.directors.map(d => ({ ...d })); det.from_company = j.directors_from_company_record; det.contents = { ...j.contents }
   det.manual_status = j.manual_status; det.wording = { ...j.wording }; det.prior_period_id = j.prior_period_id; det.prior_options = j.prior_options
+  det.micro = j.micro_thresholds; det.filing_record = j.filing_record || {}
+  filing.ch = (det.filing_record.companies_house_accepted_at || '').slice(0, 16); filing.hmrc = (det.filing_record.hmrc_attached_at || '').slice(0, 16)
 }
 function addDirector() { det.directors.push({ name: '', appointed: '', resigned: '', gender: '' }) }
 function removeDirector(i) { det.directors.splice(i, 1) }
 const directorNames = computed(() => det.directors.map(d => d.name.trim()).filter(Boolean))
+const accountantList = ref([])
+const accountantChoice = computed(() => {
+  if (!det.accountant_name) return ''
+  return accountantList.value.some(a => a.name === det.accountant_name) ? det.accountant_name : '__saved__'
+})
+function pickAccountant(name) {
+  if (name === '__saved__') return
+  const a = accountantList.value.find(x => x.name === name)
+  det.accountant_name = a ? a.name : ''
+  det.accountant_address = a ? a.address : ''
+}
+async function loadAccountants() {
+  const r = await api('/accountants')
+  if (r.ok) accountantList.value = r.data
+}
 async function loadDetails() {
+  loadAccountants()
   const r = await api(`/periods/${pid}/details`)
   if (r.ok) fillDetails(r.data)
 }
@@ -329,13 +439,15 @@ async function saveDetails() {
   fillDetails(r.data)
   detMsg.value = { kind: 'ok', text: 'Saved.' }
 }
+
 async function saveContents() {
   notesMsg.value = null
-  const r = await api(`/periods/${pid}/details`, { method: 'PUT', body: { contents: det.contents, standard: det.standard } })
+  const r = await api(`/periods/${pid}/details`, { method: 'PUT', body: { contents: det.contents, standard: det.standard, manual_status: det.manual_status } })
   if (!r.ok) { notesMsg.value = { kind: 'bad', text: r.data.detail || errText(r.data) }; return }
   fillDetails(r.data)
   await saveNotes()
 }
+function gotoTax() { document.getElementById('ct-computation')?.scrollIntoView({ behavior: 'smooth' }) }
 // ---- manual status (your own progress note; it does not change any filing check) ----
 const MANUAL_STATUSES = [['', 'Not set'], ['in_progress', 'In progress'], ['awaiting_approval', 'Awaiting approval'], ['approved', 'Approved']]
 const statusMsg = ref(null)
@@ -367,7 +479,7 @@ async function deleteAccounts() {
   await navigateTo('/companies/' + r.data.company_id)
 }
 
-// ---- Format to preview: lines grouped by heading (working layout, not the statutory format) ----
+// ---- Format to preview: the saved-looking lines grouped by heading (working layout, not the statutory format) ----
 const preview = ref(false)
 const HEADING_LABELS = { turnover: 'Turnover', raw_materials: 'Raw materials and consumables', staff_costs: 'Staff costs', depreciation: 'Depreciation',
   other_charges: 'Other charges', other_income: 'Other income', tax: 'Tax', fixed_assets: 'Fixed assets', current_assets: 'Current assets',
@@ -386,6 +498,7 @@ const previewRows = computed(() => {
   }
   return tops.map(t => ({ name: t.name, groups: [...t.groups.values()] }))
 })
+
 // the View and Check & File tabs read the saved trial balance, so they prepare the accounts when opened
 watch(tab, t => { if ((t === 'view' || t === 'check') && !acc.value && !accLoading.value && detail.value && detail.value.version && !dirty.value) produceAccounts() })
 
@@ -448,6 +561,7 @@ onMounted(load)
           </div>
           <div v-if="del.msg" class="msg" :class="del.msg.kind" style="margin-top:8px">{{ del.msg.text }}</div>
         </div>
+        <div v-if="detMsg" class="msg" :class="detMsg.kind">{{ detMsg.text }}</div>
         <h2>Period</h2>
         <dl class="facts">
           <dt>Current period start date</dt><dd>{{ fmtDate(detail.period.start) }}</dd>
@@ -467,14 +581,22 @@ onMounted(load)
           <dd><select v-model="det.incorporated_in" style="max-width:260px"><option v-for="c in COUNTRIES" :key="c[0]" :value="c[0]">{{ c[1] }}</option></select>
             <span class="small muted"> on {{ fmtDate(detail.company.incorporation_date) }}</span></dd>
           <dt>Registered office</dt><dd>{{ detail.company.registered_address }}</dd>
-          <dt>Accounting standard</dt><dd>{{ det.standard === 'FRS105' ? 'Micro-entity company (FRS 105)' : 'Small company (FRS 102 Section 1A)' }} <span class="small muted">(change it on the Contents tab)</span></dd>
+          <dt>Accounting standard</dt><dd>{{ det.standard === 'FRS105' ? 'Micro-entity company (FRS 105)' : 'Small company (FRS 102 Section 1A)' }} <span class="small muted">(change it on the Contents tab)</span>
+            <span v-if="det.micro" class="small muted" style="display:block;margin-top:4px">A micro-entity meets at least two of: turnover not more than £{{ det.micro.turnover.toLocaleString('en-GB') }}, balance sheet total not more than £{{ det.micro.balance_sheet.toLocaleString('en-GB') }}, average employees not more than {{ det.micro.employees }} ({{ det.micro.basis }}).</span></dd>
           <dt>Associated companies</dt><dd>{{ detail.company.associated_companies }}</dd>
         </dl>
         <h2 style="margin-top:20px">Accountant and secretary</h2>
         <div class="grid" style="max-width:720px">
-          <div><label>Name of accountant</label><input v-model="det.accountant_name" maxlength="200"></div>
+          <div style="grid-column: 1 / -1"><label>Accountant</label>
+            <select :value="accountantChoice" @change="pickAccountant($event.target.value)" style="max-width:360px">
+              <option value="">None selected</option>
+              <option v-for="a in accountantList" :key="a.id" :value="a.name">{{ a.name }}</option>
+              <option v-if="accountantChoice === '__saved__'" value="__saved__">{{ det.accountant_name }} (not in the list now)</option>
+            </select>
+            <span class="small muted"> <NuxtLink to="/accountants">Manage the accountant list</NuxtLink></span></div>
+          <div><label>Name of accountant</label><input v-model="det.accountant_name" readonly></div>
           <div><label>Name of company secretary</label><input v-model="det.company_secretary" maxlength="200"></div>
-          <div style="grid-column: 1 / -1"><label>Address of accountant</label><textarea v-model="det.accountant_address" rows="2" maxlength="500"></textarea></div>
+          <div style="grid-column: 1 / -1"><label>Address of accountant</label><textarea v-model="det.accountant_address" rows="2" readonly></textarea></div>
         </div>
         <h2 style="margin-top:20px">Status</h2>
         <dl class="facts">
@@ -498,6 +620,7 @@ onMounted(load)
         <button style="margin-top:8px" @click="addDirector">+ Add director</button>
       </div>
     </div>
+
     <!-- TRIAL BALANCE -->
     <div v-else-if="tab === 'tb'">
       <div class="row" style="margin-bottom:12px">
@@ -506,13 +629,15 @@ onMounted(load)
         <span v-if="dirty" class="chip warn">unsaved changes</span>
         <button class="primary" :disabled="saving" @click="save">{{ saving ? 'Saving…' : 'Save changes' }}</button>
         <button @click="exportCsv">Export Trial Balance</button>
-                <button @click="paste.open = !paste.open">Paste TB from clipboard</button>
-                        <button @click="preview = !preview">{{ preview ? 'Hide preview' : 'Format to preview' }}</button>
+        <button @click="paste.open = !paste.open">Paste TB from clipboard</button>
+        <label class="small" style="margin:0">Format to preview:
+          <select v-model="tbFormat" style="width:auto;display:inline-block"><option value="single">Single column per year</option><option value="dc">Debit/credit columns</option></select></label>
+        <button @click="preview = !preview">{{ preview ? 'Hide heading totals' : 'Heading totals' }}</button>
         <label class="btn" style="margin:0">{{ uploading ? 'Uploading…' : 'Upload CSV' }}
           <input type="file" accept=".csv" style="display:none" @change="upload" :disabled="uploading"></label>
         <button class="link" @click="downloadTemplate">CSV template</button>
       </div>
-            <div v-if="paste.open" class="card">
+      <div v-if="paste.open" class="card">
         <h2>Paste trial balance</h2>
         <p class="small muted" style="margin-top:0">Copy cells from Excel with three columns: line code (such as P001 or B026) or a line name that is unique, current year, comparative. Credits are negative or in brackets. If any row is wrong, nothing is filled in.</p>
         <textarea v-model="paste.text" rows="6" placeholder="P001&#9;(80000)&#9;(40000)" aria-label="Pasted trial balance"></textarea>
@@ -523,6 +648,7 @@ onMounted(load)
       <div v-if="saveMsg" class="msg" :class="saveMsg.kind">{{ saveMsg.text }}</div>
       <div v-if="issues.length && !dirty" class="msg bad">Problems found:
         <ul><li v-for="(i, k) in issues" :key="k">{{ i.message }}</li></ul></div>
+
       <div v-if="preview" class="card">
         <h2>Preview by heading</h2>
         <p class="small muted" style="margin-top:0">Lines with an amount, added up by heading, using the numbers on screen (not yet saved). Debits are positive, credits negative. This is a working layout; the statutory accounts layout is on the View tab.</p>
@@ -536,20 +662,28 @@ onMounted(load)
       </div>
       <div class="tbwrap">
         <div class="card tbcard">
-          <div class="head">
-            <span class="small muted">Enter credits as negative amounts<br>Enter debits as positive amounts</span>
-            <span class="colh">Current year<br>£</span>
-            <span class="colh">Comparative<br>£</span>
+          <div class="head" :class="{ dc: tbFormat === 'dc' }">
+            <span class="small muted">{{ tbFormat === 'dc' ? 'Enter debits and credits as positive amounts' : 'Enter credits as negative amounts' }}<br>{{ tbFormat === 'dc' ? 'Each line nets to one signed amount when saved' : 'Enter debits as positive amounts' }}</span>
+            <template v-if="tbFormat === 'dc'"><span class="colh">Current year<br>Debit - £</span><span class="colh">Current year<br>Credit - £</span><span class="colh">Comparative<br>Debit - £</span><span class="colh">Comparative<br>Credit - £</span></template>
+            <template v-else><span class="colh">Current year<br>£</span><span class="colh">Comparative<br>£</span></template>
           </div>
           <div class="scroll">
             <template v-for="top in layout" :key="top.name">
               <div class="top">{{ top.name }}</div>
               <template v-for="sec in top.sections" :key="sec.name">
                 <div class="sec">{{ sec.name }}</div>
-                <div v-for="e in sec.lines" :key="e.code" class="line" :class="{ bad: badCodes.has(e.code) }">
+                <div v-for="e in sec.lines" :key="e.code" class="line" :class="{ bad: badCodes.has(e.code), dc: tbFormat === 'dc' }">
                   <span>{{ e.name }}</span>
+                  <template v-if="tbFormat === 'dc'">
+                    <input class="num" inputmode="decimal" :value="dcVal(e, 'cur', 'd')" @change="dcSet(e, 'cur', 'd', $event.target.value)" :aria-label="e.name + ' current year debit'">
+                    <input class="num" inputmode="decimal" :value="dcVal(e, 'cur', 'c')" @change="dcSet(e, 'cur', 'c', $event.target.value)" :aria-label="e.name + ' current year credit'">
+                    <input class="num" inputmode="decimal" :value="dcVal(e, 'prior', 'd')" @change="dcSet(e, 'prior', 'd', $event.target.value)" :aria-label="e.name + ' comparative debit'">
+                    <input class="num" inputmode="decimal" :value="dcVal(e, 'prior', 'c')" @change="dcSet(e, 'prior', 'c', $event.target.value)" :aria-label="e.name + ' comparative credit'">
+                  </template>
+                  <template v-else>
                   <input class="num" inputmode="decimal" v-model="e.cur" @input="dirty = true" @blur="tidy(e, 'cur')" :aria-label="sec.name + ' ' + e.name + ' current year'">
                   <input class="num" inputmode="decimal" v-model="e.prior" @input="dirty = true" @blur="tidy(e, 'prior')" :aria-label="sec.name + ' ' + e.name + ' comparative'">
+                  </template>
                 </div>
               </template>
             </template>
@@ -595,19 +729,21 @@ onMounted(load)
         <dt>Type</dt>
         <dd><select v-model="det.standard" style="max-width:300px"><option value="FRS105">Micro-entity company (FRS 105)</option><option value="FRS102_1A">Small company (FRS 102 Section 1A)</option></select>
           <span v-if="det.standard !== 'FRS105'" class="small muted" style="display:block;margin-top:4px">Only FRS 105 accounts are built. With this type the View tab will say it cannot produce accounts.</span></dd>
-        <dt>Status</dt><dd>{{ stage }}</dd>
+        <dt>Status</dt>
+        <dd><select v-model="det.manual_status" style="max-width:300px" aria-label="Status of accounts"><option v-for="m in MANUAL_STATUSES" :key="m[0]" :value="m[0]">{{ m[1] }}</option></select>
+          <span class="small muted" style="display:block;margin-top:4px">Your own progress note (same as on the Status tab). Filing checks: {{ stage }}.</span></dd>
       </dl>
       <h2 style="margin-top:20px">Contents to include</h2>
       <dl class="facts">
-        <dt>Profit and loss account</dt><dd><input type="checkbox" checked disabled></dd>
-        <dt>Balance sheet</dt><dd><input type="checkbox" checked disabled></dd>
-        <dt>Notes and directors' confirmations</dt><dd><input type="checkbox" checked disabled></dd>
-                   <template v-for="c in CONTENT_ITEMS.slice(0, 6)" :key="c[0]">
+        <dt>Profit and loss account</dt><dd><input type="checkbox" checked disabled> <span class="small muted">always included</span></dd>
+        <dt>Balance sheet</dt><dd><input type="checkbox" checked disabled> <span class="small muted">always included</span></dd>
+        <dt>Notes and directors' confirmations</dt><dd><input type="checkbox" checked disabled> <span class="small muted">always included</span></dd>
+        <template v-for="c in CONTENT_ITEMS.slice(0, 6)" :key="c[0]">
           <dt>{{ c[1] }}</dt><dd><input type="checkbox" v-model="det.contents[c[0]]" :aria-label="c[1]">
-<button v-if="['cover_sheet', 'directors_report', 'accountants_report'].includes(c[0])" style="margin-left:14px" @click="openEdit(c[0])">Edit{{ det.wording[c[0]] ? ' (own wording)' : '' }}</button></dd>
+            <button v-if="['cover_sheet', 'directors_report', 'accountants_report'].includes(c[0])" style="margin-left:14px" @click="openEdit(c[0])">Edit{{ det.wording[c[0]] ? ' (own wording)' : '' }}</button></dd>
         </template>
       </dl>
-            <div v-if="edit.key" class="card">
+      <div v-if="edit.key" class="card" style="background:var(--bg-soft, transparent)">
         <h2>Wording: {{ (CONTENT_ITEMS.find(c => c[0] === edit.key) || [0, ''])[1] }}</h2>
         <p class="small muted" style="margin-top:0">Type your own text. Leave it empty to use the standard wording once report output is built. The wording is only stored for now and is not checked by the system, so a qualified person must review it before accounts are filed.</p>
         <textarea v-model="edit.text" rows="8" maxlength="5000" aria-label="Custom wording"></textarea>
@@ -623,57 +759,182 @@ onMounted(load)
       </div>
       <h2 style="margin-top:20px">Options</h2>
       <dl class="facts">
-        <dt>Show comparatives column</dt><dd><input type="checkbox" :checked="hasPrior" disabled> <span class="small muted">shown automatically when the comparative column is filled in</span></dd>
+        <dt>Show comparatives column</dt><dd><input type="checkbox" v-model="det.contents.show_comparatives" aria-label="Show comparatives column"> <span v-if="!hasPrior" class="small muted">no comparative figures are entered yet</span></dd>
         <dt>Mark draft accounts with watermark</dt><dd><input type="checkbox" v-model="det.contents.draft_watermark" aria-label="Mark draft accounts with watermark"></dd>
       </dl>
     </div>
 
     <!-- NOTES -->
-    <div v-else-if="tab === 'notes'" class="card">
-      <h2>Notes and directors' confirmations</h2>
-      <div class="grid">
-        <div><label>Average number of employees</label><input type="number" min="0" v-model="notes.average_employees"></div>
-        <div v-for="q in confirmations" :key="q[0]">
-          <label>{{ q[1] }}</label>
-          <select v-model="notes[q[0]]"><option value="">Not answered</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+    <div v-else-if="tab === 'notes'">
+      <div class="card" style="padding:0">
+        <table class="notelist">
+          <thead><tr><th style="width:60px">No.</th><th style="width:40%">Title</th><th>Content</th></tr></thead>
+          <tbody>
+            <tr v-for="n in noteList" :key="n.key"><td>{{ n.number ?? '' }}</td>
+              <td><button class="link" @click="openNote(n.key)">{{ n.title }}</button></td><td>{{ n.content }}</td></tr>
+          </tbody>
+        </table>
       </div>
-      <p class="small muted">The signing director and approval date are on the Contents tab.</p>
-      <div class="row" style="margin-top:10px"><button class="primary" @click="saveNotes">Save notes</button></div>
-      <div v-if="notesMsg" class="msg" :class="notesMsg.kind">{{ notesMsg.text }}</div>
+      <div class="card">
+        <h2>Directors' confirmations</h2>
+        <div class="grid">
+          <div v-for="q in confirmations" :key="q[0]">
+            <label>{{ q[1] }}</label>
+            <select v-model="notes[q[0]]"><option value="">Not answered</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+        </div>
+        <p class="small muted">The signing director and approval date are on the Contents tab. Unanswered confirmations block filing.</p>
+        <div class="row" style="margin-top:10px"><button class="primary" @click="saveNotes">Save confirmations</button></div>
+        <div v-if="notesMsg" class="msg" :class="notesMsg.kind">{{ notesMsg.text }}</div>
+      </div>
+
+      <div v-if="note.key" class="modalbg" @click.self="note.key = ''">
+        <div class="modal" role="dialog" :aria-label="NOTE_TITLES[note.key]">
+          <div class="row"><h2 style="margin:0">{{ NOTE_TITLES[note.key] }}</h2><span class="spacer"></span><button class="link" aria-label="Close" @click="note.key = ''">✕</button></div>
+          <div class="row" style="margin:12px 0"><button class="primary" @click="saveNote">Save</button><button @click="note.key = ''">Cancel</button>
+            <button v-if="note.key !== 'statutory'" @click="deleteNote">Delete</button></div>
+          <div v-if="note.msg" class="msg" :class="note.msg.kind">{{ note.msg.text }}</div>
+          <template v-if="note.key === 'statutory'">
+            <label><input type="checkbox" v-model="note.form.limited_by_guarantee" style="width:auto"> Company is limited by guarantee?</label>
+            <label>Company number</label><input :value="companyDefaults.company_number" disabled>
+            <label>Incorporated</label><input :value="(COUNTRIES.find(x => x[0] === det.incorporated_in) || ['', 'Not answered'])[1]" disabled>
+            <span class="small muted">Company number and country come from the client record and the Details tab.</span>
+            <label>Registered office</label><textarea v-model="note.form.registered_office" rows="3" maxlength="3000"></textarea>
+            <label>Place of business (optional)</label><textarea v-model="note.form.place_of_business" rows="3" maxlength="3000"></textarea>
+          </template>
+          <template v-else-if="note.key === 'directors_advances'">
+            <label>Advances and credit, including terms and interest rates</label><textarea v-model="note.form.advances" rows="5" maxlength="3000"></textarea>
+            <label>Guarantees and their terms</label><textarea v-model="note.form.guarantees" rows="5" maxlength="3000"></textarea>
+          </template>
+          <template v-else-if="note.key === 'commitments'">
+            <label>Capital commitments</label><textarea v-model="note.form.capital" rows="3" maxlength="3000"></textarea>
+            <label>Other financial commitments</label><textarea v-model="note.form.other" rows="3" maxlength="3000"></textarea>
+            <label>Contingent liabilities</label><textarea v-model="note.form.contingent" rows="3" maxlength="3000"></textarea>
+          </template>
+          <template v-else>
+            <div class="msg warn small">The note relates to people and not full-time equivalents.</div>
+            <div class="msg warn small">The average number for the year can be found by adding the average number per month and dividing by twelve.</div>
+            <div v-if="notes.average_employees === '' && empSuggested !== null" class="msg warn small">The figures shown were copied from the previous period. Please review them, then Save.</div>
+            <div class="grid" style="max-width:420px"><div><label>Average number of employees</label><input type="number" min="0" v-model="note.form.average"></div>
+              <div><label>Comparative</label><input type="number" min="0" v-model="note.form.comparative"></div></div>
+          </template>
+        </div>
+      </div>
     </div>
 
     <!-- VIEW -->
     <div v-else-if="tab === 'view'" class="card">
-      <div class="row">
-        <h2 style="margin:0">Accounts (FRS 105)</h2><span class="spacer"></span>
+      <div class="row" style="margin-bottom:10px">
+        <label class="small" style="margin:0">Type: <select v-model="viewType" style="width:auto;display:inline-block">
+          <option value="full">Full accounts (for members &amp; HMRC)</option><option value="filleted">Filleted accounts (for Companies House)</option></select></label>
+        <label class="small" style="margin:0">Format: <select v-model="viewFormat" style="width:auto;display:inline-block">
+          <option value="html">HTML preview</option><option value="pdf" disabled>PDF (not built yet)</option><option value="ixbrl" disabled>iXBRL (not built yet)</option><option value="ixbrl_tagged" disabled>iXBRL with tagged facts highlighted (not built yet)</option></select></label>
+        <span class="spacer"></span>
         <button class="primary" :disabled="accLoading || dirty || !detail.version" @click="produceAccounts">{{ accLoading ? 'Preparing…' : 'Refresh' }}</button>
+        <button disabled title="iXBRL output is not built yet">Download iXBRL</button>
       </div>
       <p v-if="dirty" class="small muted">Save the trial balance first.</p>
       <p v-else-if="!detail.version" class="muted">No trial balance saved yet.</p>
       <div v-if="accError" class="msg bad">{{ accError }}</div>
       <template v-if="acc">
-        <p class="small muted">{{ acc.period.start }} to {{ acc.period.end }} · trial balance v{{ acc.trial_balance_version }}</p>
-        <h3>Profit and loss account</h3>
-        <table><thead><tr><th></th><th class="r">This year</th><th v-if="acc.pl[0].prior !== null" class="r">Last year</th></tr></thead>
-          <tbody>
-            <tr v-for="x in acc.pl" :key="x.key"><td>{{ x.label }}</td><td class="r">{{ gbp(x.amount) }}</td><td v-if="x.prior !== null" class="r">{{ gbp(x.prior) }}</td></tr>
-            <tr><td><b>Profit or loss for the year</b></td><td class="r"><b>{{ gbp(acc.totals.profit) }}</b></td><td v-if="acc.prior_totals" class="r"></td></tr>
-          </tbody></table>
-        <h3>Balance sheet</h3>
-        <table><thead><tr><th></th><th class="r">This year</th><th v-if="acc.bs[0].prior !== null" class="r">Last year</th></tr></thead>
-          <tbody>
-            <tr v-for="x in acc.bs" :key="x.key"><td>{{ x.label }}</td><td class="r">{{ gbp(x.amount) }}</td><td v-if="x.prior !== null" class="r">{{ gbp(x.prior) }}</td></tr>
-            <tr><td class="muted">Net current assets</td><td class="r">{{ gbp(acc.totals.net_current_assets) }}</td><td v-if="acc.prior_totals" class="r">{{ gbp(acc.prior_totals.net_current_assets) }}</td></tr>
-            <tr><td class="muted">Total assets less current liabilities</td><td class="r">{{ gbp(acc.totals.total_assets_less_current_liabilities) }}</td><td v-if="acc.prior_totals" class="r">{{ gbp(acc.prior_totals.total_assets_less_current_liabilities) }}</td></tr>
-            <tr><td><b>Net assets</b></td><td class="r"><b>{{ gbp(acc.totals.net_assets) }}</b></td><td v-if="acc.prior_totals" class="r"><b>{{ gbp(acc.prior_totals.net_assets) }}</b></td></tr>
-            <tr><td><b>Capital and reserves (incl. this year's result)</b></td><td class="r"><b>{{ gbp(acc.totals.capital_and_reserves) }}</b></td><td v-if="acc.prior_totals" class="r"></td></tr>
-          </tbody></table>
+        <div class="paper">
+          <div v-if="det.contents.cover_sheet" class="page">
+            <div v-if="det.contents.draft_watermark" class="wm">DRAFT</div>
+            <div class="reg">Company Registration No. {{ detail.company.number }}<template v-if="det.incorporated_in"> ({{ (COUNTRIES.find(x => x[0] === det.incorporated_in) || ['', ''])[1] }})</template></div>
+            <div v-if="det.wording.cover_sheet" style="margin-top:160px;white-space:pre-wrap">{{ det.wording.cover_sheet }}</div>
+            <div v-else class="title">{{ detail.company.name.toUpperCase() }}<br>{{ det.contents.directors_report ? 'ANNUAL REPORT AND UNAUDITED ACCOUNTS' : 'UNAUDITED ACCOUNTS' }}<br>FOR THE YEAR ENDED {{ fullPeriodEnd.toUpperCase() }}</div>
+          </div>
+          <div v-if="det.contents.table_of_contents" class="page"><div v-if="det.contents.draft_watermark" class="wm">DRAFT</div>
+            <h4>Contents</h4>
+            <p v-if="det.contents.company_information">Company information</p><p v-if="det.contents.directors_report">Directors' report</p><p v-if="det.contents.accountants_report">Accountants' report</p>
+            <p v-if="viewType === 'full'">Profit and loss account</p><p>Balance sheet</p><p>Notes to the accounts</p>
+            <p class="small" style="color:#666">Page numbers are added when PDF output is built.</p></div>
+          <div v-if="det.contents.company_information" class="page"><div v-if="det.contents.draft_watermark" class="wm">DRAFT</div>
+            <h4>Company information</h4>
+            <table><tbody>
+              <tr><td><b>Directors</b></td><td>{{ directorNames.join(', ') }}</td></tr>
+              <tr v-if="det.company_secretary"><td><b>Company secretary</b></td><td>{{ det.company_secretary }}</td></tr>
+              <tr><td><b>Company number</b></td><td>{{ detail.company.number }}<template v-if="det.incorporated_in"> ({{ (COUNTRIES.find(x => x[0] === det.incorporated_in) || ['', ''])[1] }})</template></td></tr>
+              <tr v-if="detail.company.registered_address"><td><b>Registered office</b></td><td style="white-space:pre-wrap">{{ detail.company.registered_address }}</td></tr>
+              <tr v-if="det.accountant_name"><td><b>Accountant</b></td><td>{{ det.accountant_name }}<template v-if="det.accountant_address">, {{ det.accountant_address }}</template></td></tr>
+            </tbody></table></div>
+          <div v-if="det.contents.directors_report" class="page"><div v-if="det.contents.draft_watermark" class="wm">DRAFT</div>
+            <h4>Directors' report</h4>
+            <p v-if="det.wording.directors_report" style="white-space:pre-wrap">{{ det.wording.directors_report }}</p>
+            <p v-else style="color:#b00">No directors' report wording entered yet (Contents tab, Edit). Standard wording is not supplied: a qualified person must write or approve it.</p></div>
+          <div v-if="det.contents.accountants_report" class="page"><div v-if="det.contents.draft_watermark" class="wm">DRAFT</div>
+            <h4>Accountants' report</h4>
+            <p v-if="det.wording.accountants_report" style="white-space:pre-wrap">{{ det.wording.accountants_report }}</p>
+            <p v-else style="color:#b00">No accountants' report wording entered yet (Contents tab, Edit).</p></div>
+
+          <div class="page"><div v-if="det.contents.draft_watermark" class="wm">DRAFT</div>
+            <div class="reg">Company Registration No. {{ detail.company.number }}</div>
+            <template v-if="viewType === 'full'">
+              <h4>Profit and loss account for the year ended {{ fullPeriodEnd }}</h4>
+              <table><thead><tr><th></th><th class="r">{{ acc.period.end.slice(0, 4) }} £</th><th v-if="showComp && acc.pl[0].prior !== null" class="r">Prior £</th></tr></thead>
+                <tbody>
+                  <tr v-for="x in acc.pl" :key="x.key"><td>{{ x.label }}</td><td class="r">{{ gbp(x.amount) }}</td><td v-if="showComp && x.prior !== null" class="r">{{ gbp(x.prior) }}</td></tr>
+                  <tr class="tot"><td>Profit or loss for the year</td><td class="r">{{ gbp(acc.totals.profit) }}</td><td v-if="showComp && acc.prior_totals" class="r"></td></tr>
+                </tbody></table>
+            </template>
+            <h4>Balance sheet as at {{ fullPeriodEnd }}</h4>
+            <table><thead><tr><th></th><th class="r">{{ acc.period.end.slice(0, 4) }} £</th><th v-if="showComp && acc.bs[0].prior !== null" class="r">Prior £</th></tr></thead>
+              <tbody>
+                <tr v-for="x in acc.bs" :key="x.key"><td>{{ x.label }}</td><td class="r">{{ gbp(x.amount) }}</td><td v-if="showComp && x.prior !== null" class="r">{{ gbp(x.prior) }}</td></tr>
+                <tr><td>Net current assets</td><td class="r">{{ gbp(acc.totals.net_current_assets) }}</td><td v-if="showComp && acc.prior_totals" class="r">{{ gbp(acc.prior_totals.net_current_assets) }}</td></tr>
+                <tr><td>Total assets less current liabilities</td><td class="r">{{ gbp(acc.totals.total_assets_less_current_liabilities) }}</td><td v-if="showComp && acc.prior_totals" class="r">{{ gbp(acc.prior_totals.total_assets_less_current_liabilities) }}</td></tr>
+                <tr class="tot"><td>Net assets</td><td class="r">{{ gbp(acc.totals.net_assets) }}</td><td v-if="showComp && acc.prior_totals" class="r">{{ gbp(acc.prior_totals.net_assets) }}</td></tr>
+                <tr class="tot"><td>Capital and reserves</td><td class="r">{{ gbp(acc.totals.capital_and_reserves) }}</td><td v-if="showComp && acc.prior_totals" class="r"></td></tr>
+              </tbody></table>
+            <h4>Notes to the accounts</h4>
+            <p><b>1 Statutory information</b></p>
+            <p>{{ ixText.statutory }}</p>
+            <template v-for="n in noteList.filter(x => x.number && !['statutory'].includes(x.key))" :key="n.key">
+              <p><b>{{ n.number }} {{ n.title }}</b></p>
+              <p v-if="n.key === 'employees'">During the year the average number of employees was {{ notes.average_employees === '' ? '[not saved yet]' : notes.average_employees }}<template v-if="showComp && (noteEntries.employees_comparative ?? empSuggested) !== null"> (prior year: {{ noteEntries.employees_comparative ?? empSuggested }})</template>.</p>
+              <template v-else-if="n.key === 'directors_advances'"><p v-if="noteEntries.directors_advances.advances" style="white-space:pre-wrap">{{ noteEntries.directors_advances.advances }}</p><p v-if="noteEntries.directors_advances.guarantees" style="white-space:pre-wrap">{{ noteEntries.directors_advances.guarantees }}</p></template>
+              <template v-else-if="n.key === 'commitments'"><p v-if="noteEntries.commitments.capital" style="white-space:pre-wrap">Capital commitments: {{ noteEntries.commitments.capital }}</p><p v-if="noteEntries.commitments.other" style="white-space:pre-wrap">Other financial commitments: {{ noteEntries.commitments.other }}</p><p v-if="noteEntries.commitments.contingent" style="white-space:pre-wrap">Contingent liabilities: {{ noteEntries.commitments.contingent }}</p></template>
+            </template>
+            <p v-if="ixText.audit">{{ ixText.audit }}</p><p v-else style="color:#b00">[Audit exemption statement: answer "Audit exemption claimed" on the Notes tab]</p>
+            <p v-if="ixText.ack">{{ ixText.ack }}</p><p v-else style="color:#b00">[Directors' responsibilities statement: not confirmed on the Notes tab]</p>
+            <p v-if="ixText.regime">{{ ixText.regime }}</p><p v-else style="color:#b00">[Micro-entity regime statement: not confirmed on the Notes tab]</p>
+            <p v-if="viewType === 'filleted'">{{ ixText.filleted }}</p>
+            <p v-if="notes.approved_on">Approved by the board on {{ longDate(notes.approved_on) }}</p><p v-else style="color:#b00">[Approval date not set: Contents tab]</p>
+            <p style="margin-top:30px">{{ notes.signing_director || '[signing director not chosen]' }}<br>Director</p>
+          </div>
+        </div>
         <div v-for="f in acc.flags" :key="f" class="msg warn small">{{ f }}</div>
+        <div class="msg warn small">This is a preview. The statement wording follows common practice and has not been confirmed by a qualified person; PDF and iXBRL files are not built yet.</div>
       </template>
     </div>
 
     <!-- CHECK & FILE -->
     <div v-else>
+      <div class="card">
+        <h2 style="margin-top:0">{{ notes.approved_on ? 'These accounts were approved by the board on ' + longDate(notes.approved_on) + '.' : 'No approval date set yet.' }}</h2>
+        <div class="row">
+          <button disabled title="PDF output is not built yet">Download accounts (PDF)</button>
+          <button disabled title="iXBRL output is not built yet">Download accounts (HTML/XBRL)</button>
+          <button @click="tab = 'contents'">Change date of approval</button>
+          <button @click="gotoTax">Goto Tax Return</button>
+        </div>
+        <h3>Companies House</h3>
+        <p v-if="det.filing_record.companies_house_accepted_at" style="margin:4px 0">Acceptance recorded on {{ fmtWhen(det.filing_record.companies_house_accepted_at) }}<template v-if="det.filing_record.recorded_by"> by {{ det.filing_record.recorded_by }}</template>.</p>
+        <p v-else class="muted" style="margin:4px 0">No acceptance recorded.</p>
+        <h3>HMRC</h3>
+        <p v-if="det.filing_record.hmrc_attached_at" style="margin:4px 0">These accounts were attached to a company tax return on {{ fmtWhen(det.filing_record.hmrc_attached_at) }}.</p>
+        <p v-else class="muted" style="margin:4px 0">Not recorded as attached to a company tax return.</p>
+        <p v-if="taxResult" style="margin:4px 0">Corporation Tax of {{ gbp(taxResult.total_tax) }} is payable (from the computation below).</p>
+        <details style="margin-top:10px"><summary>Record a filing outcome by hand</summary>
+          <p class="small muted">Nothing is sent to Companies House or HMRC from here yet. After filing elsewhere, write down the date and time they accepted it.</p>
+          <div class="grid" style="max-width:560px">
+            <div><label>Companies House accepted</label><input type="datetime-local" v-model="filing.ch"></div>
+            <div><label>Attached to company tax return</label><input type="datetime-local" v-model="filing.hmrc"></div>
+          </div>
+          <div class="row" style="margin-top:8px"><button class="primary" @click="saveFilingRecord">Save record</button></div>
+          <div v-if="filing.msg" class="msg" :class="filing.msg.kind">{{ filing.msg.text }}</div>
+        </details>
+        <p class="small muted" style="margin-bottom:0">This client is not linked to an online bookkeeping system.</p>
+      </div>
       <div class="card">
         <h2>Smart review</h2>
         <p class="small muted" style="margin-top:0">Checks the saved trial balance for things an accountant would look at first. It only points at them; it never changes a number.</p>
@@ -705,7 +966,7 @@ onMounted(load)
       </div>
 
       <div class="card">
-        <h2>Corporation tax computation</h2>
+        <h2 id="ct-computation">Corporation tax computation</h2>
         <div class="grid">
           <div><label>Associated companies</label><input type="number" min="0" v-model="tax.associated"></div>
           <div><label>Losses brought forward £</label><input class="num" v-model="tax.losses" placeholder="0.00"></div>
@@ -849,6 +1110,20 @@ onMounted(load)
 .line:nth-child(even) { background: color-mix(in srgb, var(--line) 25%, transparent); }
 .line.bad { background: var(--bad-bg); }
 .line input { padding: 5px 8px; }
+.head.dc, .line.dc { grid-template-columns: 1fr repeat(4, 110px); }
+.paper { background: #4a4a4a; padding: 16px; overflow-x: auto; }
+.page { background: #fff; color: #000; width: 720px; max-width: 100%; margin: 0 auto 16px; padding: 40px 44px; font-size: 13px; position: relative; min-height: 360px; }
+.page h4 { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; }
+.page table { font-size: 12px; }
+.page td, .page th { border: 0; padding: 3px 4px; }
+.page .tot td { border-top: 1px solid #000; font-weight: 700; }
+.page .wm { position: absolute; inset: 0; display: grid; place-items: center; font-size: 110px; font-weight: 700; color: rgba(200,0,0,.12); transform: rotate(-30deg); pointer-events: none; }
+.page .title { text-align: center; font-weight: 700; margin-top: 220px; line-height: 1.6; }
+.page .reg { text-align: right; font-weight: 700; font-size: 12px; }
+.modalbg { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: grid; place-items: start center; padding-top: 70px; z-index: 50; overflow-y: auto; }
+.modal { background: var(--card); border-radius: 6px; padding: 18px 22px; width: 640px; max-width: 94vw; box-shadow: 0 8px 30px rgba(0,0,0,.3); }
+.modal label { margin-top: 10px; display: block; }
+.notelist td { padding: 12px 8px; }
 .summary { position: sticky; top: 12px; margin: 0; }
 .summary th { font-size: 11px; white-space: nowrap; }
 .summary td { white-space: nowrap; }
@@ -857,5 +1132,6 @@ onMounted(load)
   .tbwrap { grid-template-columns: 1fr; }
   .facts { grid-template-columns: 1fr; }
   .head, .line { grid-template-columns: 1fr 100px 100px; }
+  .head.dc, .line.dc { grid-template-columns: 1fr repeat(4, 80px); }
 }
 </style>
