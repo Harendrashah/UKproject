@@ -48,6 +48,7 @@ class TaxYear(models.Model):
     use_property_allowance = models.BooleanField(default=False)
     cgt_all_after_30_oct = models.BooleanField(default=False)   # 2024-25: every disposal on or after 30 Oct 2024
     marriage_allowance = models.CharField(max_length=8, default="none")   # none | giver | receiver
+    cgt_loss_carried_forward = models.DecimalField(max_digits=14, decimal_places=2, default=0)   # unused capital losses after the last successful calculation
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["taxpayer", "start_year"], name="one_record_per_year")]

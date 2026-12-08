@@ -153,6 +153,22 @@ def calculate(request, tax_year_id):
     out["hicbc"] = {"charge": str(hc["charge"]), "percentage": hc["percentage"], "child_benefit": str(hc["child_benefit"]),
                     "adjusted_net_income": str(money(hc["adjusted_net_income"])), "threshold": str(hc["threshold"]), "notes": hc["notes"]}
     out["cgt"] = {k: (str(v) if isinstance(v, D) else v) for k, v in cg.items()}
+    # Losses carried forward are only reported here. They are never used in this year's tax unless they are entered as brought forward.
+    prev = TaxYear.objects.filter(taxpayer=ty.taxpayer, start_year=ty.start_year - 1).first()
+    suggested = prev.cgt_loss_carried_forward if prev else D("0.00")
+    entered_bf = totals["cgt_losses_bf"]
+    out["cgt"]["suggested_losses_bf"] = str(suggested)
+    if suggested and entered_bf != suggested:
+        if entered_bf == 0:
+            out["cgt"]["notes"].append(f"The {prev.label} calculation carries forward £{suggested:,.2f} of capital losses, but none are entered as brought forward "
+                                       "for this year. If they are still available, add them as \"Capital losses brought forward\". They are not used until you do.")
+        else:
+            out["cgt"]["notes"].append(f"The {prev.label} calculation carries forward £{suggested:,.2f} of capital losses, but £{entered_bf:,.2f} is entered as "
+                                       "brought forward for this year. Check which figure is right.")
+    carried = money(cg["loss_carried_forward"])
+    if ty.cgt_loss_carried_forward != carried:
+        ty.cgt_loss_carried_forward = carried
+        ty.save(update_fields=["cgt_loss_carried_forward"])
     out["total_liability"] = str(money(total_due))
     out["payments_on_account_made"] = str(already_poa)
     out["balancing_payment"] = str(money(total_due - already_poa))
