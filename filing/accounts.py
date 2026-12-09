@@ -127,9 +127,7 @@ def build_accounts(period, lines, accounts):
     }
 
 
-# iXBRL tags checked on the FRC UKSEF 2025 Tagging Guide (frc.org.uk, 30 Nov 2026). Only these two were confirmed.
-# Every other heading is NOT tagged yet: we do not guess taxonomy element names.
-IXBRL_VERIFIED = {"profit": "core:ProfitLoss", "average_employees": "core:AverageNumberEmployeesDuringPeriod"}
+# The iXBRL tags for every heading are in filing/ixbrl.py.
 NOTE_QUESTIONS = [
     ("average_employees", "Average number of employees"),
     ("no_advances_to_directors", "Confirm: no advances, credits or guarantees to directors"),
@@ -153,6 +151,6 @@ def filing_blockers(notes, company_directors):
             out.append(f"Answered No: {label}. Micro-entity accounts cannot be filed on this basis, so a person must review it.")
     if notes and notes.signing_director and notes.signing_director not in (company_directors or []):
         out.append("The signing director is not one of the directors on the company record.")
-    out.append("iXBRL file cannot be produced yet: taxonomy element names are confirmed only for profit/loss and average employees. "
-               "Load the FRC taxonomy tag table for the other headings before filing.")
+    out.append("The iXBRL file was checked against the FRC 2025 taxonomy only. Check it with Companies House and HMRC's own validators "
+               "and confirm which taxonomy year they accept for this period before filing.")
     return out

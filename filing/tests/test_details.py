@@ -148,6 +148,17 @@ class DetailsTests(TestCase):
         self.assertEqual(self.put({"prior_period_id": True}).status_code, 400)
 
 
+    def test_tax_return_record_saves_text_and_date(self):
+        r = self.put({"filing_record": {"hmrc_return_accepted_at": "2026-08-04T12:01", "hmrc_irmark": "ABC123"}})
+        self.assertEqual(r.status_code, 200, r.content)
+        fr = r.json()["filing_record"]
+        self.assertEqual((fr["hmrc_return_accepted_at"], fr["hmrc_irmark"]), ("2026-08-04T12:01", "ABC123"))
+
+    def test_irmark_is_not_read_as_a_date_but_is_length_limited(self):
+        self.assertEqual(self.put({"filing_record": {"hmrc_irmark": "x" * 61}}).status_code, 400)
+        self.assertEqual(self.put({"filing_record": {"hmrc_return_accepted_at": "not a date"}}).status_code, 400)
+
+
 class DeleteAccountsTests(TestCase):
     def setUp(self):
         c = Company.objects.create(name="A Ltd", number="12345678", utr="1234567890", registered_address="x",

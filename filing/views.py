@@ -212,6 +212,42 @@ def accounts_production(request, period_id):
 
 
 @api_view(["GET"])
+def period_ixbrl(request, period_id):
+    """iXBRL document for the accounts. ?type=full|filleted. Returns {html, blockers}; the page offers it as a download."""
+    from .accounts import AccountsError, build_accounts, filing_blockers
+    from .ixbrl import IxbrlError, build_ixbrl
+    from .models import Account, AccountsNotes, PeriodDetails
+    period = get_object_or_404(Period, pk=period_id)
+    kind = request.query_params.get("type", "full")
+    if kind not in ("full", "filleted"):
+        return Response({"detail": "type must be full or filleted."}, status=400)
+    tb = services.current_tb(period)
+    if tb is None:
+        return Response({"detail": "No trial balance saved."}, status=422)
+    _, issues = services.run_checks(period)
+    if issues:
+        return Response({"detail": "Fix the trial balance first.", "issues": _issues(issues)}, status=422)
+    try:
+        acc = build_accounts(period, services.rows_of(tb), {a.code: a for a in Account.objects.all()})
+    except AccountsError as e:
+        return Response({"detail": f"Cannot produce accounts: {e}"}, status=422)
+    notes = AccountsNotes.objects.filter(period=period).first()
+    details = PeriodDetails.objects.filter(period=period).first()
+    prior = period.prior_period
+    try:
+        html = build_ixbrl(acc, period.company.name, period.company.number, period.start, period.end,
+                           (prior.start, prior.end) if prior else None, accounts_type=kind,
+                           accountants_report=bool(details and (details.contents or {}).get("accountants_report")),
+                           signing_director=(notes.signing_director if notes else "") or "",
+                           approved_on=notes.approved_on if notes else None,
+                           average_employees=notes.average_employees if notes else None)
+    except IxbrlError as e:
+        return Response({"detail": str(e)}, status=422)
+    return Response({"html": html, "blockers": filing_blockers(notes, effective_directors(period)),
+                     "filename": f"{period.company.number}_accounts_{period.end}_{kind}.xhtml"})
+
+
+@api_view(["GET"])
 def review(request, period_id):
     """Smart review: rule checks that point at things an accountant would look at first."""
     from .models import Account
@@ -377,7 +413,8 @@ CONTENT_OPTIONS = ["cover_sheet", "table_of_contents", "company_information", "d
 # Ticked until switched off. The accountants' report and the draft watermark start unticked.
 CONTENT_DEFAULTS = {"show_comparatives": True, "cover_sheet": True, "table_of_contents": True, "company_information": True,
                     "directors_report": True, "detailed_income_statement": True}
-FILING_RECORD_KEYS = ("companies_house_accepted_at", "hmrc_attached_at")
+FILING_RECORD_KEYS = ("companies_house_accepted_at", "hmrc_attached_at", "hmrc_return_accepted_at", "hmrc_irmark")
+FILING_RECORD_TEXT_KEYS = ("hmrc_irmark",)   # typed text, not a date and time
 
 
 def micro_thresholds(period_start):
@@ -490,7 +527,11 @@ def period_details(request, period_id):
         cur = dict((det.filing_record if det else {}) or {})
         for k, v in fr.items():
             v = (v or "")
-            if v:
+            if k in FILING_RECORD_TEXT_KEYS:
+                v = str(v).strip()
+                if len(v) > 60:
+                    return Response({"detail": f"{k} can be at most 60 characters."}, status=400)
+            elif v:
                 try:
                     datetime.datetime.fromisoformat(str(v))
                 except ValueError:

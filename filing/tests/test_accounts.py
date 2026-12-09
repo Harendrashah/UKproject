@@ -88,7 +88,7 @@ class NotesTests(Base):
         self.put([{"code": "1200", "debit": "500"}, {"code": "3000", "credit": "500"}])
         j = self.get().json()
         self.assertTrue(any("Average number of employees" in b for b in j["blockers"]))
-        self.assertTrue(any("iXBRL file cannot be produced" in b for b in j["blockers"]))
+        self.assertTrue(any("checked against the FRC 2025 taxonomy only" in b for b in j["blockers"]))
 
     def test_answered_notes_clear_only_note_blockers(self):
         self.put([{"code": "1200", "debit": "500"}, {"code": "3000", "credit": "500"}])

@@ -361,10 +361,11 @@ function dcSet(e, k, side, v) {
 }
 
 // ---- Check & File: filing outcomes recorded by hand ----
-const filing = reactive({ ch: '', hmrc: '', msg: null })
+const filing = reactive({ ch: '', hmrc: '', ret: '', irmark: '', msg: null })
+function openPdf() { viewFormat.value = 'pdf'; tab.value = 'view' }
 async function saveFilingRecord() {
   filing.msg = null
-  const r = await api(`/periods/${pid}/details`, { method: 'PUT', body: { filing_record: { companies_house_accepted_at: filing.ch, hmrc_attached_at: filing.hmrc } } })
+  const r = await api(`/periods/${pid}/details`, { method: 'PUT', body: { filing_record: { companies_house_accepted_at: filing.ch, hmrc_attached_at: filing.hmrc, hmrc_return_accepted_at: filing.ret, hmrc_irmark: filing.irmark } } })
   if (!r.ok) { filing.msg = { kind: 'bad', text: r.data.detail || errText(r.data) }; return }
   fillDetails(r.data)
   filing.msg = { kind: 'ok', text: 'Saved.' }
@@ -376,6 +377,24 @@ const longDate = iso => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en
 const viewType = ref('full')      // full | filleted
 const viewFormat = ref('html')
 function printAccounts() { window.print() }
+const ixHtml = ref('')
+const ixError = ref('')
+const ixLoading = ref(false)
+const ixName = ref('accounts.xhtml')
+async function loadIxbrl() {
+  ixLoading.value = true; ixError.value = ''
+  const r = await api(`/periods/${pid}/ixbrl?type=${viewType.value}`)
+  ixLoading.value = false
+  if (!r.ok) { ixHtml.value = ''; ixError.value = r.data.detail || errText(r.data); return false }
+  ixHtml.value = r.data.html; ixName.value = r.data.filename
+  return true
+}
+async function downloadIxbrl() {
+  if (!(await loadIxbrl())) return
+  const url = URL.createObjectURL(new Blob([ixHtml.value], { type: 'application/xhtml+xml' }))
+  const a = document.createElement('a'); a.href = url; a.download = ixName.value; a.click(); URL.revokeObjectURL(url)
+}
+watch([viewFormat, viewType], () => { if (viewFormat.value === 'ixbrl') loadIxbrl() })
 const fullPeriodEnd = computed(() => detail.value ? longDate(detail.value.period.end) : '')
 const showComp = computed(() => det.contents.show_comparatives !== false)
 const ixText = computed(() => {
@@ -405,6 +424,7 @@ function fillDetails(j) {
   det.manual_status = j.manual_status; det.wording = { ...j.wording }; det.prior_period_id = j.prior_period_id; det.prior_options = j.prior_options
   det.micro = j.micro_thresholds; det.filing_record = j.filing_record || {}
   filing.ch = (det.filing_record.companies_house_accepted_at || '').slice(0, 16); filing.hmrc = (det.filing_record.hmrc_attached_at || '').slice(0, 16)
+  filing.ret = (det.filing_record.hmrc_return_accepted_at || '').slice(0, 16); filing.irmark = det.filing_record.hmrc_irmark || ''
 }
 function addDirector() { det.directors.push({ name: '', appointed: '', resigned: '', gender: '' }) }
 function removeDirector(i) { det.directors.splice(i, 1) }
@@ -828,16 +848,21 @@ onMounted(load)
         <label class="small" style="margin:0">Type: <select v-model="viewType" style="width:auto;display:inline-block">
           <option value="full">Full accounts (for members &amp; HMRC)</option><option value="filleted">Filleted accounts (for Companies House)</option></select></label>
         <label class="small" style="margin:0">Format: <select v-model="viewFormat" style="width:auto;display:inline-block">
-          <option value="html">HTML preview</option><option value="pdf">PDF (print or save as PDF)</option><option value="ixbrl" disabled>iXBRL (not built yet)</option><option value="ixbrl_tagged" disabled>iXBRL with tagged facts highlighted (not built yet)</option></select></label>
+          <option value="html">HTML preview</option><option value="pdf">PDF (print or save as PDF)</option><option value="ixbrl">iXBRL (HTML)</option><option value="ixbrl_tagged" disabled>iXBRL with tagged facts highlighted (not built yet)</option></select></label>
         <span class="spacer"></span>
         <button class="primary" :disabled="accLoading || dirty || !detail.version" @click="produceAccounts">{{ accLoading ? 'Preparing…' : 'Refresh' }}</button>
         <button v-if="viewFormat === 'pdf'" class="primary" :disabled="!acc" @click="printAccounts">Print / Save as PDF</button>
-        <button disabled title="iXBRL output is not built yet">Download iXBRL</button>
+        <button class="primary" :disabled="!acc || ixLoading" @click="downloadIxbrl">{{ ixLoading ? 'Preparing…' : 'Download iXBRL' }}</button>
       </div>
       <p v-if="dirty" class="small muted">Save the trial balance first.</p>
       <p v-else-if="!detail.version" class="muted">No trial balance saved yet.</p>
       <div v-if="accError" class="msg bad">{{ accError }}</div>
-      <template v-if="acc">
+      <div v-if="ixError" class="msg bad">{{ ixError }}</div>
+      <template v-if="acc && viewFormat === 'ixbrl'">
+        <p class="small muted">This file was checked against the FRC 2025 taxonomy. Check it with the Companies House and HMRC validators before filing.</p>
+        <iframe v-if="ixHtml" :srcdoc="ixHtml" style="width:100%;height:640px;border:1px solid #ccc;background:#fff"></iframe>
+      </template>
+      <template v-if="acc && viewFormat !== 'ixbrl'">
         <div class="paper">
           <div v-if="det.contents.cover_sheet" class="page">
             <div v-if="det.contents.draft_watermark" class="wm">DRAFT</div>
@@ -914,8 +939,8 @@ onMounted(load)
       <div class="card">
         <h2 style="margin-top:0">{{ notes.approved_on ? 'These accounts were approved by the board on ' + longDate(notes.approved_on) + '.' : 'No approval date set yet.' }}</h2>
         <div class="row">
-          <button disabled title="PDF output is not built yet">Download accounts (PDF)</button>
-          <button disabled title="iXBRL output is not built yet">Download accounts (HTML/XBRL)</button>
+          <button @click="openPdf">Download accounts (PDF)</button>
+          <button @click="downloadIxbrl">Download accounts (HTML/XBRL)</button>
           <button @click="tab = 'contents'">Change date of approval</button>
           <button @click="gotoTax">Goto Tax Return</button>
         </div>
@@ -925,12 +950,15 @@ onMounted(load)
         <h3>HMRC</h3>
         <p v-if="det.filing_record.hmrc_attached_at" style="margin:4px 0">These accounts were attached to a company tax return on {{ fmtWhen(det.filing_record.hmrc_attached_at) }}.</p>
         <p v-else class="muted" style="margin:4px 0">Not recorded as attached to a company tax return.</p>
+        <p v-if="det.filing_record.hmrc_return_accepted_at" style="margin:4px 0"><b>The tax return was accepted by HMRC on {{ fmtWhen(det.filing_record.hmrc_return_accepted_at) }}.</b><template v-if="det.filing_record.hmrc_irmark"> IRmark: {{ det.filing_record.hmrc_irmark }}.</template></p>
         <p v-if="taxResult" style="margin:4px 0">Corporation Tax of {{ gbp(taxResult.total_tax) }} is payable (from the computation below).</p>
         <details style="margin-top:10px"><summary>Record a filing outcome by hand</summary>
           <p class="small muted">Nothing is sent to Companies House or HMRC from here yet. After filing elsewhere, write down the date and time they accepted it.</p>
           <div class="grid" style="max-width:560px">
             <div><label>Companies House accepted</label><input type="datetime-local" v-model="filing.ch"></div>
             <div><label>Attached to company tax return</label><input type="datetime-local" v-model="filing.hmrc"></div>
+            <div><label>Tax return accepted by HMRC</label><input type="datetime-local" v-model="filing.ret"></div>
+            <div><label>IRmark from the HMRC receipt</label><input v-model="filing.irmark" maxlength="60"></div>
           </div>
           <div class="row" style="margin-top:8px"><button class="primary" @click="saveFilingRecord">Save record</button></div>
           <div v-if="filing.msg" class="msg" :class="filing.msg.kind">{{ filing.msg.text }}</div>
@@ -1040,6 +1068,85 @@ onMounted(load)
             </tbody>
           </table>
 
+          <div style="margin-top:24px">
+            <div class="row" style="margin-bottom:8px"><h2 style="margin:0">Computation</h2><span class="spacer"></span>
+              <button class="primary" @click="printAccounts">Print / Save as PDF</button></div>
+            <div class="paper"><div class="page comp">
+              <h3 style="margin:0 0 6px">{{ detail.company.name }} - Computation</h3>
+              <table class="meta"><tbody>
+                <tr><td>Company number:</td><td><b>{{ detail.company.number }}</b></td></tr>
+                <tr><td>Tax reference:</td><td><b>{{ detail.company.utr }}</b></td></tr>
+                <tr><td>Period:</td><td><b>{{ fmtDate(detail.period.start) }} to {{ fmtDate(detail.period.end) }}</b></td></tr></tbody></table>
+
+              <h4>A. Corporation Tax</h4>
+              <table><tbody>
+                <tr><td class="bx">B</td><td>Trading profits</td><td class="r">{{ gbp(taxResult.bridge.adjusted_profit) }}</td></tr>
+                <tr v-if="Number(taxResult.bridge.losses_used)"><td class="bx">C</td><td>Trading losses brought forward and used against profits</td><td class="r">({{ gbp(taxResult.bridge.losses_used) }})</td></tr>
+                <tr class="tot"><td></td><td>Profits chargeable to corporation tax</td><td class="r">{{ gbp(taxResult.bridge.taxable_profit) }}</td></tr>
+                <template v-for="(c, ci) in taxResult.computations" :key="ci">
+                  <tr v-for="(pt, pi) in c.parts" :key="ci + '-' + pi"><td></td>
+                    <td>Financial year {{ pt.start.slice(0, 4) }}<span v-if="c.parts.length > 1" class="small muted"> ({{ pt.days }} days)</span>: {{ gbp(pt.profits) }} @ {{ pt.rate }}
+                      <span v-if="pt.method" class="small muted">({{ pt.method }})</span>
+                      <span v-if="Number(pt.marginal_relief)" class="small muted">, tax before marginal relief {{ gbp(pt.gross_tax) }}, marginal relief {{ gbp(pt.marginal_relief) }}</span></td>
+                    <td class="r">{{ gbp(pt.tax) }}</td></tr>
+                </template>
+                <tr class="tot"><td></td><td>Corporation tax</td><td class="r">{{ gbp(taxResult.total_tax) }}</td></tr>
+              </tbody></table>
+
+              <h4>B. Trading profits</h4>
+              <table><tbody>
+                <tr><td></td><td>Profit/(loss) per accounts</td><td class="r">{{ gbp(taxResult.bridge.accounting_profit) }}</td></tr>
+                <tr v-if="taxResult.bridge.add_backs.length"><td></td><td>Add disallowable expenses</td><td></td></tr>
+                <tr v-for="l in taxResult.bridge.add_backs" :key="'ab' + l.code"><td></td><td style="padding-left:28px">{{ l.name }}</td><td class="r">{{ gbp(l.amount) }}</td></tr>
+                <tr v-for="l in taxResult.bridge.deductions" :key="'de' + l.code"><td></td><td>Less: {{ l.name }}</td><td class="r">({{ gbp(l.amount) }})</td></tr>
+                <tr v-if="Number(taxResult.bridge.balancing_charges)"><td></td><td>Balancing charges</td><td class="r">{{ gbp(taxResult.bridge.balancing_charges) }}</td></tr>
+                <tr><td></td><td>Capital allowances</td><td class="r">({{ gbp(taxResult.bridge.capital_allowances) }})</td></tr>
+                <tr class="tot"><td></td><td>Trading profit</td><td class="r">{{ gbp(taxResult.bridge.adjusted_profit) }}</td></tr>
+              </tbody></table>
+
+              <template v-if="taxResult.bridge.add_backs.some(l => l.flag === 'depreciation')">
+                <h4>B1. Depreciation</h4>
+                <table><thead><tr><th></th><th class="r">Per accounts</th><th class="r">Amount disallowed</th></tr></thead><tbody>
+                  <tr v-for="l in taxResult.bridge.add_backs.filter(x => x.flag === 'depreciation')" :key="'dp' + l.code"><td>{{ l.name }}</td><td class="r">{{ gbp(l.amount) }}</td><td class="r">{{ gbp(l.amount) }}</td></tr>
+                </tbody></table>
+              </template>
+
+              <template v-if="taxResult.capital_allowances_schedule">
+                <h4>B2. Trading capital allowances</h4>
+                <table><tbody>
+                  <tr v-for="pl in taxResult.capital_allowances_schedule.pools" :key="'p' + pl.pool"><td>{{ pl.pool === 'main' ? 'Plant and machinery - main pool' : 'Plant and machinery - special rate pool' }}</td><td class="r">{{ gbp(pl.allowance) }}</td></tr>
+                  <tr v-if="Number(taxResult.capital_allowances_schedule.aia_claimed)"><td>Annual investment allowance</td><td class="r">{{ gbp(taxResult.capital_allowances_schedule.aia_claimed) }}</td></tr>
+                  <tr v-if="Number(taxResult.capital_allowances_schedule.fya_or_full_expensing_claimed)"><td>Full expensing / first year allowances</td><td class="r">{{ gbp(taxResult.capital_allowances_schedule.fya_or_full_expensing_claimed) }}</td></tr>
+                  <tr class="tot"><td>Total allowances claimed</td><td class="r">{{ gbp(taxResult.capital_allowances_schedule.total_allowances) }}</td></tr>
+                </tbody></table>
+                <template v-for="pl in taxResult.capital_allowances_schedule.pools" :key="'pd' + pl.pool">
+                  <h4>{{ pl.pool === 'main' ? 'B3. Plant and machinery - main pool' : 'B3. Plant and machinery - special rate pool' }}</h4>
+                  <table><tbody>
+                    <tr><td>Opening tax written down value</td><td class="r">{{ gbp(pl.opening_tax_value) }}</td></tr>
+                    <tr><td>Additions to the pool</td><td class="r">{{ gbp(pl.additions_to_pool) }}</td></tr>
+                    <tr v-if="Number(pl.disposal_proceeds)"><td>Disposal proceeds</td><td class="r">({{ gbp(pl.disposal_proceeds) }})</td></tr>
+                    <tr><td>Balance before allowance</td><td class="r">{{ gbp(pl.balance_before_allowance) }}</td></tr>
+                    <tr><td>Writing down allowance at {{ pl.wda_rate }} ({{ pl.method }})</td><td class="r">({{ gbp(pl.allowance) }})</td></tr>
+                    <tr v-if="Number(pl.balancing_charge)"><td>Balancing charge</td><td class="r">{{ gbp(pl.balancing_charge) }}</td></tr>
+                    <tr class="tot"><td>Written down value carried forward</td><td class="r">{{ gbp(pl.closing_tax_value) }}</td></tr>
+                  </tbody></table>
+                </template>
+                <h4>B4. Additions</h4>
+                <table><thead><tr><th>Date</th><th>Description</th><th>Claim</th><th class="r">Cost</th><th class="r">Claimed now</th></tr></thead><tbody>
+                  <tr v-for="(cl, k) in taxResult.capital_allowances_schedule.claims" :key="'cl' + k"><td>{{ fmtDate(cl.date) }}</td><td>{{ cl.description }}</td><td>{{ cl.type }}</td><td class="r">{{ gbp(cl.amount) }}</td><td class="r">{{ gbp(cl.claimed_now) }}</td></tr>
+                </tbody></table>
+              </template>
+
+              <h4>C. Loss reconciliation</h4>
+              <table><tbody>
+                <tr><td>Trading losses brought forward</td><td class="r">{{ gbp(tax.losses || 0) }}</td></tr>
+                <tr><td>Brought forward losses used against trading profits</td><td class="r">({{ gbp(taxResult.bridge.losses_used) }})</td></tr>
+                <tr class="tot"><td>Unused trading losses to carry forward</td><td class="r">{{ gbp(taxResult.bridge.losses_carried_forward) }}</td></tr>
+              </tbody></table>
+              <div v-for="n in taxResult.bridge.flags" :key="n" class="small" style="color:#a00;margin-top:6px">{{ n }}</div>
+            </div></div>
+          </div>
+
           <div v-if="taxResult.ct600" style="margin-top:20px">
             <h2>CT600 preview</h2>
             <div v-if="taxResult.ct600.blocked" class="msg bad">{{ taxResult.ct600.blocked }}</div>
@@ -1122,6 +1229,11 @@ onMounted(load)
 .page .wm { position: absolute; inset: 0; display: grid; place-items: center; font-size: 110px; font-weight: 700; color: rgba(200,0,0,.12); transform: rotate(-30deg); pointer-events: none; }
 .page .title { text-align: center; font-weight: 700; margin-top: 220px; line-height: 1.6; }
 .page .reg { text-align: right; font-weight: 700; font-size: 12px; }
+.page.comp table { width: 100%; }
+.page.comp table.meta { width: auto; margin-bottom: 6px; }
+.page.comp .bx { width: 28px; color: #444; }
+.page.comp h4 { border-bottom: 1px solid #000; padding-bottom: 2px; }
+.page.comp td, .page.comp th { vertical-align: top; }
 .modalbg { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: grid; place-items: start center; padding-top: 70px; z-index: 50; overflow-y: auto; }
 .modal { background: var(--card); border-radius: 6px; padding: 18px 22px; width: 640px; max-width: 94vw; box-shadow: 0 8px 30px rgba(0,0,0,.3); }
 .modal label { margin-top: 10px; display: block; }
