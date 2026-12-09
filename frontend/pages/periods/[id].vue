@@ -361,11 +361,16 @@ function dcSet(e, k, side, v) {
 }
 
 // ---- Check & File: filing outcomes recorded by hand ----
-const filing = reactive({ ch: '', hmrc: '', ret: '', irmark: '', msg: null })
+const filing = reactive({ ch: '', hmrc: '', ret: '', irmark: '', receipt: '', msg: null })
+function downloadReceipt() {
+  const text = `HMRC receipt\nAccepted: ${det.filing_record.hmrc_return_accepted_at}\nIRmark: ${det.filing_record.hmrc_irmark || ''}\n\n${det.filing_record.hmrc_receipt || ''}\n`
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }))
+  const el = document.createElement('a'); el.href = url; el.download = `hmrc-receipt-${pid}.txt`; el.click(); URL.revokeObjectURL(url)
+}
 function openPdf() { viewFormat.value = 'pdf'; tab.value = 'view' }
 async function saveFilingRecord() {
   filing.msg = null
-  const r = await api(`/periods/${pid}/details`, { method: 'PUT', body: { filing_record: { companies_house_accepted_at: filing.ch, hmrc_attached_at: filing.hmrc, hmrc_return_accepted_at: filing.ret, hmrc_irmark: filing.irmark } } })
+  const r = await api(`/periods/${pid}/details`, { method: 'PUT', body: { filing_record: { companies_house_accepted_at: filing.ch, hmrc_attached_at: filing.hmrc, hmrc_return_accepted_at: filing.ret, hmrc_irmark: filing.irmark, hmrc_receipt: filing.receipt } } })
   if (!r.ok) { filing.msg = { kind: 'bad', text: r.data.detail || errText(r.data) }; return }
   fillDetails(r.data)
   filing.msg = { kind: 'ok', text: 'Saved.' }
@@ -376,7 +381,16 @@ const longDate = iso => iso ? new Date(iso + 'T00:00:00').toLocaleDateString('en
 // ---- View tab: which accounts to show ----
 const viewType = ref('full')      // full | filleted
 const viewFormat = ref('html')
+const printTarget = ref('')
+async function printPaper(target) {
+  printTarget.value = target
+  await nextTick()
+  window.print()
+  printTarget.value = ''
+}
 function printAccounts() { window.print() }
+function printComputation() { printPaper('comp') }
+function printCt600() { printPaper('ct600') }
 const ixHtml = ref('')
 const ixError = ref('')
 const ixLoading = ref(false)
@@ -424,7 +438,7 @@ function fillDetails(j) {
   det.manual_status = j.manual_status; det.wording = { ...j.wording }; det.prior_period_id = j.prior_period_id; det.prior_options = j.prior_options
   det.micro = j.micro_thresholds; det.filing_record = j.filing_record || {}
   filing.ch = (det.filing_record.companies_house_accepted_at || '').slice(0, 16); filing.hmrc = (det.filing_record.hmrc_attached_at || '').slice(0, 16)
-  filing.ret = (det.filing_record.hmrc_return_accepted_at || '').slice(0, 16); filing.irmark = det.filing_record.hmrc_irmark || ''
+  filing.ret = (det.filing_record.hmrc_return_accepted_at || '').slice(0, 16); filing.irmark = det.filing_record.hmrc_irmark || ''; filing.receipt = det.filing_record.hmrc_receipt || ''
 }
 function addDirector() { det.directors.push({ name: '', appointed: '', resigned: '', gender: '' }) }
 function removeDirector(i) { det.directors.splice(i, 1) }
@@ -951,6 +965,12 @@ onMounted(load)
         <p v-if="det.filing_record.hmrc_attached_at" style="margin:4px 0">These accounts were attached to a company tax return on {{ fmtWhen(det.filing_record.hmrc_attached_at) }}.</p>
         <p v-else class="muted" style="margin:4px 0">Not recorded as attached to a company tax return.</p>
         <p v-if="det.filing_record.hmrc_return_accepted_at" style="margin:4px 0"><b>The tax return was accepted by HMRC on {{ fmtWhen(det.filing_record.hmrc_return_accepted_at) }}.</b><template v-if="det.filing_record.hmrc_irmark"> IRmark: {{ det.filing_record.hmrc_irmark }}.</template></p>
+        <div v-if="det.filing_record.hmrc_return_accepted_at" class="card" style="margin:8px 0">
+          <h3 style="margin:0 0 4px">Review &amp; File</h3>
+          <p class="small muted" style="margin:0 0 6px">Recorded by hand<template v-if="det.filing_record.recorded_by"> by {{ det.filing_record.recorded_by }}</template>. Nothing was sent from this system.</p>
+          <pre v-if="det.filing_record.hmrc_receipt" style="white-space:pre-wrap;margin:0 0 6px">{{ det.filing_record.hmrc_receipt }}</pre>
+          <button @click="downloadReceipt">Download receipt</button>
+        </div>
         <p v-if="taxResult" style="margin:4px 0">Corporation Tax of {{ gbp(taxResult.total_tax) }} is payable (from the computation below).</p>
         <details style="margin-top:10px"><summary>Record a filing outcome by hand</summary>
           <p class="small muted">Nothing is sent to Companies House or HMRC from here yet. After filing elsewhere, write down the date and time they accepted it.</p>
@@ -959,6 +979,7 @@ onMounted(load)
             <div><label>Attached to company tax return</label><input type="datetime-local" v-model="filing.hmrc"></div>
             <div><label>Tax return accepted by HMRC</label><input type="datetime-local" v-model="filing.ret"></div>
             <div><label>IRmark from the HMRC receipt</label><input v-model="filing.irmark" maxlength="60"></div>
+            <div><label>HMRC receipt text</label><textarea v-model="filing.receipt" rows="4" maxlength="4000"></textarea></div>
           </div>
           <div class="row" style="margin-top:8px"><button class="primary" @click="saveFilingRecord">Save record</button></div>
           <div v-if="filing.msg" class="msg" :class="filing.msg.kind">{{ filing.msg.text }}</div>
@@ -1070,8 +1091,8 @@ onMounted(load)
 
           <div style="margin-top:24px">
             <div class="row" style="margin-bottom:8px"><h2 style="margin:0">Computation</h2><span class="spacer"></span>
-              <button class="primary" @click="printAccounts">Print / Save as PDF</button></div>
-            <div class="paper"><div class="page comp">
+              <button class="primary" @click="printComputation">Print / Save as PDF</button></div>
+            <div class="paper" :class="{ skip: printTarget && printTarget !== 'comp' }"><div class="page comp">
               <h3 style="margin:0 0 6px">{{ detail.company.name }} - Computation</h3>
               <table class="meta"><tbody>
                 <tr><td>Company number:</td><td><b>{{ detail.company.number }}</b></td></tr>
@@ -1147,14 +1168,42 @@ onMounted(load)
             </div></div>
           </div>
 
+          <div style="margin-top:20px">
+            <h2>Corporation Tax data input</h2>
+            <table>
+              <thead><tr><th>Section</th><th>Status</th><th>Content</th></tr></thead>
+              <tbody>
+                <tr><td>Company information</td>
+                  <td>{{ detail.company.utr && detail.company.number ? 'Complete' : 'Incomplete' }}</td>
+                  <td>{{ detail.company.name }}, company number {{ detail.company.number || 'missing' }}, UTR {{ detail.company.utr || 'missing' }}</td></tr>
+                <tr><td>Declaration</td>
+                  <td>{{ notes.approved_on && notes.signing_director ? 'Complete' : 'Incomplete' }}</td>
+                  <td>{{ notes.signing_director || 'Signing director not chosen' }}<template v-if="notes.approved_on">, approved {{ longDate(notes.approved_on) }}</template><template v-else>, approval date not set</template></td></tr>
+                <tr><td>Trading profits (chargeable profit)</td>
+                  <td>{{ taxResult.ct600 && taxResult.ct600.blocked ? 'Blocked' : 'Complete' }}</td>
+                  <td>{{ gbp(taxResult.bridge.taxable_profit) }} chargeable, corporation tax {{ gbp(taxResult.total_tax) }}</td></tr>
+                <tr><td>Attachment: Accounts</td>
+                  <td>{{ det.filing_record.hmrc_attached_at ? 'Recorded as attached' : 'Not recorded' }}</td>
+                  <td>Format: iXBRL<template v-if="det.filing_record.hmrc_attached_at">, attached {{ fmtWhen(det.filing_record.hmrc_attached_at) }}</template></td></tr>
+              </tbody>
+            </table>
+          </div>
+
           <div v-if="taxResult.ct600" style="margin-top:20px">
-            <h2>CT600 preview</h2>
+            <h2>Tax return (CT600)</h2>
             <div v-if="taxResult.ct600.blocked" class="msg bad">{{ taxResult.ct600.blocked }}</div>
             <template v-else>
-              <p class="small muted" style="margin:0">{{ taxResult.ct600.form }} · {{ taxResult.ct600.period.start }} to {{ taxResult.ct600.period.end }}</p>
-              <table><thead><tr><th style="width:70px">Box</th><th>Label</th><th class="r">£</th></tr></thead>
-                <tbody><tr v-for="(b, k) in taxResult.ct600.boxes" :key="k"><td>{{ b.box ?? '–' }}</td><td>{{ b.label }}</td><td class="r">{{ b.kind === 'money' ? gbp(b.value) : b.value }}</td></tr></tbody></table>
+              <div style="display:flex;gap:8px;margin:6px 0">
+                <button class="primary" @click="printCt600">Download PDF</button>
+              </div>
               <div v-for="n in taxResult.ct600.flags" :key="n" class="msg warn small">{{ n }}</div>
+              <div class="paper" :class="{ skip: printTarget !== 'ct600' && printTarget !== '' }"><div class="page comp">
+                <h3 style="margin:0">Company Tax Return ({{ taxResult.ct600.form }})</h3>
+                <p class="small" style="margin:2px 0 10px">{{ detail.company.name }} · UTR {{ detail.company.utr }} · {{ taxResult.ct600.period.start }} to {{ taxResult.ct600.period.end }}</p>
+                <table><thead><tr><th style="width:60px">Box</th><th>Description</th><th class="r">Value</th></tr></thead>
+                  <tbody><tr v-for="(b, k) in taxResult.ct600.boxes" :key="k"><td class="bx">{{ b.box ?? '' }}</td><td>{{ b.label }}</td><td class="r">{{ b.kind === 'money' ? gbp(b.value) : b.value }}</td></tr></tbody></table>
+                <p class="small muted" style="margin-top:12px">Preview prepared from the saved computation. It has not been sent to HMRC.</p>
+              </div></div>
             </template>
           </div>
           <div v-if="taxResult.capital_allowances_schedule">
@@ -1253,6 +1302,7 @@ onMounted(load)
 <style>
 @media print {
   body * { visibility: hidden; }
+  .paper.skip, .paper.skip * { display: none !important; }
   .paper, .paper * { visibility: visible; }
   .paper { position: absolute; left: 0; top: 0; width: 100%; background: #fff; padding: 0; }
   .paper .page { width: auto; margin: 0; padding: 20mm 18mm; min-height: 0; page-break-after: always; break-after: page; box-shadow: none; }

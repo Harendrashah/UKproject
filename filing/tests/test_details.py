@@ -154,6 +154,11 @@ class DetailsTests(TestCase):
         fr = r.json()["filing_record"]
         self.assertEqual((fr["hmrc_return_accepted_at"], fr["hmrc_irmark"]), ("2026-08-04T12:01", "ABC123"))
 
+    def test_receipt_text_saves_and_is_length_limited(self):
+        r = self.put({"filing_record": {"hmrc_receipt": "Your return was received."}})
+        self.assertEqual(r.json()["filing_record"]["hmrc_receipt"], "Your return was received.")
+        self.assertEqual(self.put({"filing_record": {"hmrc_receipt": "x" * 4001}}).status_code, 400)
+
     def test_irmark_is_not_read_as_a_date_but_is_length_limited(self):
         self.assertEqual(self.put({"filing_record": {"hmrc_irmark": "x" * 61}}).status_code, 400)
         self.assertEqual(self.put({"filing_record": {"hmrc_return_accepted_at": "not a date"}}).status_code, 400)

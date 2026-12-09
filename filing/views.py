@@ -413,8 +413,8 @@ CONTENT_OPTIONS = ["cover_sheet", "table_of_contents", "company_information", "d
 # Ticked until switched off. The accountants' report and the draft watermark start unticked.
 CONTENT_DEFAULTS = {"show_comparatives": True, "cover_sheet": True, "table_of_contents": True, "company_information": True,
                     "directors_report": True, "detailed_income_statement": True}
-FILING_RECORD_KEYS = ("companies_house_accepted_at", "hmrc_attached_at", "hmrc_return_accepted_at", "hmrc_irmark")
-FILING_RECORD_TEXT_KEYS = ("hmrc_irmark",)   # typed text, not a date and time
+FILING_RECORD_KEYS = ("companies_house_accepted_at", "hmrc_attached_at", "hmrc_return_accepted_at", "hmrc_irmark", "hmrc_receipt")
+FILING_RECORD_TEXT_KEYS = {"hmrc_irmark": 60, "hmrc_receipt": 4000}   # typed text with a maximum length, not a date and time
 
 
 def micro_thresholds(period_start):
@@ -529,8 +529,8 @@ def period_details(request, period_id):
             v = (v or "")
             if k in FILING_RECORD_TEXT_KEYS:
                 v = str(v).strip()
-                if len(v) > 60:
-                    return Response({"detail": f"{k} can be at most 60 characters."}, status=400)
+                if len(v) > FILING_RECORD_TEXT_KEYS[k]:
+                    return Response({"detail": f"{k} can be at most {FILING_RECORD_TEXT_KEYS[k]} characters."}, status=400)
             elif v:
                 try:
                     datetime.datetime.fromisoformat(str(v))
