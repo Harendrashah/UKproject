@@ -141,6 +141,7 @@ class PeriodDetails(models.Model):
     manual_status = models.CharField(max_length=20, blank=True, default="")    # own progress note: in_progress | awaiting_approval | approved | "" (does not affect filing checks)
     wording = models.JSONField(default=dict, blank=True)                       # custom text for cover_sheet / directors_report / accountants_report
     filing_record = models.JSONField(default=dict, blank=True)                 # filing outcomes recorded by hand (nothing is sent from here yet)
+    ct600_entries = models.JSONField(default=dict, blank=True)                 # CT600 boxes typed by hand: {"480": "1200.00"}; calculated boxes are never stored here
     updated_at = models.DateTimeField(auto_now=True)
 
 

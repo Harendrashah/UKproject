@@ -6,7 +6,7 @@ from .rules import NicRules, YearRules
 MONEY_MAX = D("1000000000")
 
 # (key, label, type)  type: money | rate | int | bool | bands
-OPTIONAL = {("student_loan", "plan5"), ("cgt", "res_lower"), ("cgt", "res_higher"), ("cgt", "early_lower"), ("cgt", "early_higher")}   # may be left empty; using it then blocks the case
+OPTIONAL = {("student_loan", "plan5"), ("cgt", "res_lower"), ("cgt", "res_higher"), ("cgt", "early_lower"), ("cgt", "early_higher"), ("cgt", "badr_rate"), ("cgt", "badr_limit")}   # may be left empty; using it then blocks the case
 KINDS = {
     "income_tax": ("Income tax", [
         ("personal_allowance", "Personal allowance £", "money"), ("taper_start", "Allowance reduces above income of £", "money"),
@@ -50,7 +50,9 @@ KINDS = {
         ("res_lower", "Residential property: rate within the basic band (empty = same as other assets)", "rate"),
         ("res_higher", "Residential property: rate above the basic band (empty = same as other assets)", "rate"),
         ("early_lower", "Other assets before the mid-year rate change: rate within the basic band (empty = no change that year)", "rate"),
-        ("early_higher", "Other assets before the mid-year rate change: rate above the basic band (empty = no change that year)", "rate")]),
+        ("early_higher", "Other assets before the mid-year rate change: rate above the basic band (empty = no change that year)", "rate"),
+        ("badr_rate", "Business Asset Disposal Relief rate (empty = relief not entered for this year)", "rate"),
+        ("badr_limit", "Business Asset Disposal Relief lifetime limit £ (empty = relief not entered for this year)", "money")]),
 }
 
 
@@ -160,6 +162,8 @@ def clean(kind, values):
         for a, b in (("res_lower", "res_higher"), ("early_lower", "early_higher")):
             if (out[a] is None) != (out[b] is None):
                 raise RuleError("Enter both rates of a pair, or leave both empty.")
+        if (out["badr_rate"] is None) != (out["badr_limit"] is None):
+            raise RuleError("Enter both the relief rate and the lifetime limit, or leave both empty.")
         if D(out["lower"]) > D(out["higher"]):
             raise RuleError("The rate within the basic band cannot be higher than the rate above it.")
     if kind == "hicbc" and D(out["per_step"]) <= 0:
@@ -200,7 +204,8 @@ def build(kind, year, row):
         o = lambda k: None if v.get(k) in (None, "") else D(v[k])
         return {"exempt": d("exempt"), "lower": d("lower"), "higher": d("higher"),
                 "res": None if o("res_lower") is None else (o("res_lower"), o("res_higher")),
-                "early": None if o("early_lower") is None else (o("early_lower"), o("early_higher"))}
+                "early": None if o("early_lower") is None else (o("early_lower"), o("early_higher")),
+                "badr": None if o("badr_rate") is None else (o("badr_rate"), o("badr_limit"))}
     if kind == "corporation_tax":
         from filing.tax import RateRule
         from datetime import date

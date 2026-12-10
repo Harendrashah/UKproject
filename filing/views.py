@@ -1,4 +1,5 @@
 from rest_framework import status
+import re
 from rest_framework.decorators import api_view, parser_classes, permission_classes
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.response import Response
@@ -414,6 +415,7 @@ CONTENT_OPTIONS = ["cover_sheet", "table_of_contents", "company_information", "d
 CONTENT_DEFAULTS = {"show_comparatives": True, "cover_sheet": True, "table_of_contents": True, "company_information": True,
                     "directors_report": True, "detailed_income_statement": True}
 FILING_RECORD_KEYS = ("companies_house_accepted_at", "hmrc_attached_at", "hmrc_return_accepted_at", "hmrc_irmark", "hmrc_receipt")
+CT600_CALCULATED_BOXES = ({1, 2, 3, 30, 35, 80, 145, 155, 160, 165, 235, 300, 315, 326, 329, 430, 435, 440, 475} | set(range(330, 426)))
 FILING_RECORD_TEXT_KEYS = {"hmrc_irmark": 60, "hmrc_receipt": 4000}   # typed text with a maximum length, not a date and time
 
 
@@ -456,6 +458,7 @@ def period_details(request, period_id):
             "directors_from_company_record": saved is None,
             "contents": {k: bool((d.contents if d else {}).get(k, CONTENT_DEFAULTS.get(k, False))) for k in CONTENT_OPTIONS},
             "filing_record": {k: ((d.filing_record if d else {}) or {}).get(k, "") for k in FILING_RECORD_KEYS},
+            "ct600_entries": dict((d.ct600_entries if d else {}) or {}),
             "micro_thresholds": micro_thresholds(period.start),
         }
 
@@ -539,6 +542,34 @@ def period_details(request, period_id):
             cur[k] = str(v)
         cur["recorded_by"] = getattr(request.user, "username", "")
         vals["filing_record"] = cur
+    if "ct600_entries" in d:
+        ent = d["ct600_entries"]
+        if not isinstance(ent, dict):
+            return Response({"detail": "ct600_entries must be an object of box number and value."}, status=400)
+        cur = dict((det.ct600_entries if det else {}) or {})
+        for k, v in ent.items():
+            try:
+                box = int(k)
+            except (TypeError, ValueError):
+                return Response({"detail": f"{k} is not a box number."}, status=400)
+            if not 1 <= box <= 999:
+                return Response({"detail": f"Box {box} does not exist on the CT600."}, status=400)
+            if box in CT600_CALCULATED_BOXES:
+                return Response({"detail": f"Box {box} is calculated by the system and cannot be typed by hand."}, status=400)
+            if v is None:
+                v = ""
+            if not isinstance(v, str):
+                return Response({"detail": f"Box {box}: the value must be text."}, status=400)
+            v = v.strip()
+            if len(v) > 200:
+                return Response({"detail": f"Box {box}: at most 200 characters."}, status=400)
+            if re.fullmatch(r"-?\d+(\.\d+)?", v) and "." in v and len(v.split(".")[1]) > 2:
+                return Response({"detail": f"Box {box}: an amount can have at most 2 decimal places."}, status=400)
+            if v:
+                cur[str(box)] = v
+            else:
+                cur.pop(str(box), None)
+        vals["ct600_entries"] = cur
     if "directors" in d:
         if not isinstance(d["directors"], list):
             return Response({"detail": "directors must be a list."}, status=400)

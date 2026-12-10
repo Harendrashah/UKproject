@@ -391,6 +391,28 @@ async function printPaper(target) {
 function printAccounts() { window.print() }
 function printComputation() { printPaper('comp') }
 function printCt600() { printPaper('ct600') }
+const ctEdit = ref(false)
+const ctDraft = reactive({})
+const ctMsg = ref(null)
+function ctChange(b, v) { ctDraft[b] = v }
+function ctStartEdit() { for (const k of Object.keys(ctDraft)) delete ctDraft[k]; Object.assign(ctDraft, det.ct600_entries); ctEdit.value = true; ctMsg.value = null }
+async function ctSave() {
+  const body = {}
+  for (const k of new Set([...Object.keys(det.ct600_entries), ...Object.keys(ctDraft)])) body[k] = ctDraft[k] ?? ''
+  const r = await api(`/periods/${pid}/details`, { method: 'PUT', body: { ct600_entries: body } })
+  if (!r.ok) { ctMsg.value = { kind: 'bad', text: r.data.detail || errText(r.data) }; return }
+  fillDetails(r.data); ctEdit.value = false; ctMsg.value = { kind: 'ok', text: 'Saved.' }
+}
+const ct600Values = computed(() => {
+  const out = {}
+  for (const b of (taxResult.value?.ct600?.boxes || [])) if (b.box) out[b.box] = b.value
+  return out
+})
+const ct600Info = computed(() => ({
+  name: detail.value?.company?.name, number: detail.value?.company?.number, utr: detail.value?.company?.utr,
+  start: taxResult.value?.ct600?.period?.start, end: taxResult.value?.ct600?.period?.end,
+  attached: !!det.filing_record.hmrc_attached_at,
+}))
 const ixHtml = ref('')
 const ixError = ref('')
 const ixLoading = ref(false)
@@ -427,7 +449,7 @@ const ixText = computed(() => {
 })
 
 // ---- details tab ----
-const det = reactive({ comparative: null, accountant_name: '', accountant_address: '', company_secretary: '', incorporated_in: '', trading_status: '', wound_up: false, standard: '', directors: [], from_company: true, contents: {}, manual_status: '', wording: {}, prior_period_id: null, prior_options: [], micro: null, filing_record: {} })
+const det = reactive({ comparative: null, accountant_name: '', accountant_address: '', company_secretary: '', incorporated_in: '', trading_status: '', wound_up: false, standard: '', directors: [], from_company: true, contents: {}, manual_status: '', wording: {}, prior_period_id: null, prior_options: [], micro: null, filing_record: {}, ct600_entries: {} })
 const COUNTRIES = [['', 'Not answered'], ['england_and_wales', 'England and Wales'], ['wales', 'Wales'], ['scotland', 'Scotland'], ['northern_ireland', 'Northern Ireland']]
 const CONTENT_ITEMS = [['cover_sheet', 'Cover sheet'], ['table_of_contents', 'Table of contents'], ['company_information', 'Company information'], ['directors_report', "Directors' report"], ['accountants_report', "Accountants' report"], ['detailed_income_statement', 'Detailed income statement'], ['draft_watermark', 'Mark draft accounts with watermark'], ['show_comparatives', 'Show comparatives column']]
 const detMsg = ref(null)
@@ -436,7 +458,7 @@ function fillDetails(j) {
   det.company_secretary = j.company_secretary; det.incorporated_in = j.incorporated_in; det.wound_up = j.wound_up; det.standard = j.standard
   det.trading_status = j.trading_status; det.directors = j.directors.map(d => ({ ...d })); det.from_company = j.directors_from_company_record; det.contents = { ...j.contents }
   det.manual_status = j.manual_status; det.wording = { ...j.wording }; det.prior_period_id = j.prior_period_id; det.prior_options = j.prior_options
-  det.micro = j.micro_thresholds; det.filing_record = j.filing_record || {}
+  det.micro = j.micro_thresholds; det.filing_record = j.filing_record || {}; det.ct600_entries = j.ct600_entries || {}
   filing.ch = (det.filing_record.companies_house_accepted_at || '').slice(0, 16); filing.hmrc = (det.filing_record.hmrc_attached_at || '').slice(0, 16)
   filing.ret = (det.filing_record.hmrc_return_accepted_at || '').slice(0, 16); filing.irmark = det.filing_record.hmrc_irmark || ''; filing.receipt = det.filing_record.hmrc_receipt || ''
 }
@@ -1195,15 +1217,16 @@ onMounted(load)
             <template v-else>
               <div style="display:flex;gap:8px;margin:6px 0">
                 <button class="primary" @click="printCt600">Download PDF</button>
+                <button v-if="!ctEdit" @click="ctStartEdit">Enter other boxes by hand</button>
+                <template v-else><button class="primary" @click="ctSave">Save boxes</button><button @click="ctEdit = false">Cancel</button></template>
               </div>
+              <div v-if="ctMsg" class="msg small" :class="ctMsg.kind">{{ ctMsg.text }}</div>
+              <div v-if="ctEdit" class="msg warn small">Boxes you type here are saved as they are. They are not checked and are not used in the tax calculation, so boxes 235 to 475 above are not recalculated.</div>
               <div v-for="n in taxResult.ct600.flags" :key="n" class="msg warn small">{{ n }}</div>
-              <div class="paper" :class="{ skip: printTarget !== 'ct600' && printTarget !== '' }"><div class="page comp">
-                <h3 style="margin:0">Company Tax Return ({{ taxResult.ct600.form }})</h3>
-                <p class="small" style="margin:2px 0 10px">{{ detail.company.name }} · UTR {{ detail.company.utr }} · {{ taxResult.ct600.period.start }} to {{ taxResult.ct600.period.end }}</p>
-                <table><thead><tr><th style="width:60px">Box</th><th>Description</th><th class="r">Value</th></tr></thead>
-                  <tbody><tr v-for="(b, k) in taxResult.ct600.boxes" :key="k"><td class="bx">{{ b.box ?? '' }}</td><td>{{ b.label }}</td><td class="r">{{ b.kind === 'money' ? gbp(b.value) : b.value }}</td></tr></tbody></table>
-                <p class="small muted" style="margin-top:12px">Preview prepared from the saved computation. It has not been sent to HMRC.</p>
-              </div></div>
+                            <div class="paper" :class="{ skip: printTarget !== 'ct600' }">
+                <Ct600Form :values="ct600Values" :info="ct600Info" :entries="ctEdit ? ctDraft : det.ct600_entries" :editable="ctEdit" @change="ctChange" />
+              </div>
+              <p class="small muted" style="margin-top:12px">Preview prepared from the saved computation. It has not been sent to HMRC. Boxes that are empty are not calculated by this system.</p>
             </template>
           </div>
           <div v-if="taxResult.capital_allowances_schedule">
@@ -1305,8 +1328,8 @@ onMounted(load)
   .paper.skip, .paper.skip * { display: none !important; }
   .paper, .paper * { visibility: visible; }
   .paper { position: absolute; left: 0; top: 0; width: 100%; background: #fff; padding: 0; }
-  .paper .page { width: auto; margin: 0; padding: 20mm 18mm; min-height: 0; page-break-after: always; break-after: page; box-shadow: none; }
+  .paper .page { width: auto; margin: 0; padding: 20mm 18mm 8mm; min-height: 0; page-break-after: always; break-after: page; box-shadow: none; }
   .paper .page:last-child { page-break-after: auto; break-after: auto; }
-  @page { size: A4; margin: 0; }
+  @page { size: A4; margin: 0 0 14mm 0; @bottom-center { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; } }
 }
 </style>

@@ -163,6 +163,24 @@ class DetailsTests(TestCase):
         self.assertEqual(self.put({"filing_record": {"hmrc_irmark": "x" * 61}}).status_code, 400)
         self.assertEqual(self.put({"filing_record": {"hmrc_return_accepted_at": "not a date"}}).status_code, 400)
 
+    def test_ct600_box_typed_by_hand_is_saved_and_can_be_cleared(self):
+        r = self.put({"ct600_entries": {"480": "1200.50", "943": "X"}})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["ct600_entries"], {"480": "1200.50", "943": "X"})
+        r = self.put({"ct600_entries": {"480": ""}})
+        self.assertEqual(r.json()["ct600_entries"], {"943": "X"})
+
+    def test_ct600_calculated_box_cannot_be_typed_by_hand(self):
+        for box in ("315", "345", "380", "475", "1"):
+            self.assertEqual(self.put({"ct600_entries": {box: "5"}}).status_code, 400, box)
+
+    def test_ct600_entry_is_checked(self):
+        self.assertEqual(self.put({"ct600_entries": {"abc": "5"}}).status_code, 400)
+        self.assertEqual(self.put({"ct600_entries": {"1000": "5"}}).status_code, 400)
+        self.assertEqual(self.put({"ct600_entries": {"480": "1.234"}}).status_code, 400)
+        self.assertEqual(self.put({"ct600_entries": {"480": "x" * 201}}).status_code, 400)
+        self.assertEqual(self.put({"ct600_entries": ["480"]}).status_code, 400)
+
 
 class DeleteAccountsTests(TestCase):
     def setUp(self):

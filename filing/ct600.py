@@ -1,8 +1,7 @@
 """CT600 main-form preview built from the tax computation (CT.9).
 
-Box numbers come from HMRC's CT600 Version 3 (gov.uk, checked 28-29 Nov 2026; boxes 326-475 read from the 2024 edition).
-Only boxes whose number AND label were read from the form are numbered here. The rate box of the second
-financial-year row was not clear on the form, so it has no box number.
+Box numbers come from HMRC's CT600 (2026) Version 3 form.
+Only boxes whose number and label were read from the form are numbered here.
 Blocked (not guessed): periods split in two CT periods, because profit per CT period is not split yet.
 """
 from decimal import Decimal as D
@@ -34,6 +33,8 @@ def build_ct600(period, bridge, charges, turnover):
         money(155, "Trading profits", max(trading, D("0"))),
         money(160, "Trading losses brought forward set against trading profits", losses),
         money(165, "Net trading profits (155 minus 160)", max(net_trading, D("0"))),
+        money(235, "Profits before other deductions and reliefs", max(net_trading, D("0"))),
+        money(300, "Profits before qualifying donations and group relief (235 minus 295)", max(net_trading, D("0"))),
         money(315, "Profits chargeable to Corporation Tax", bridge.taxable_profit),
         text(326, "Number of associated companies in this period", d["associated_companies"]),
     ]
@@ -41,7 +42,7 @@ def build_ct600(period, bridge, charges, turnover):
         boxes.append(text(329, "Tick: chargeable at the small profits rate or entitled to marginal relief", "Yes"))
     fy = lambda iso: int(iso[:4]) if int(iso[5:7]) >= 4 else int(iso[:4]) - 1
     rate = lambda p: p["rate"].split("%")[0].split(" ")[0]       # "25% less marginal relief" -> "25"
-    row_boxes = [(330, 335, 340, 345), (350, 355, None, 360)]
+    row_boxes = [(330, 335, 340, 345), (380, 385, 390, 395)]   # first and second financial year, as on the 2026 form
     total_gross = D("0")
     for p, (b_fy, b_amt, b_rate, b_tax) in zip(parts, row_boxes):
         boxes.append(text(b_fy, "Financial year (yyyy)", fy(p["start"])))
@@ -56,8 +57,8 @@ def build_ct600(period, bridge, charges, turnover):
         money(440, "Net Corporation Tax liability (430 minus 435)", total_gross - mr),
         money(475, "Net Corporation Tax liability (440 minus 470)", c.tax),
     ]
-    flags = ["REVIEW: boxes 326-475 were read from HMRC's CT600 (2024) Version 3; the 2026 layout is assumed unchanged. "
-             "The rate box for the second financial-year row was not clear on the form, so it has no box number here.",
+    flags = ["Box numbers were checked against HMRC's CT600 (2026) Version 3 form. Each financial year has its own block of boxes: "
+             "the first year uses 330 to 345, the second year uses 380 to 395. Deductions in boxes 240 to 290 are not entered.",
              "REVIEW: all profit is treated as trading profit. Non-trade income (e.g. bank interest) is not separated yet.",
              "Nil or loss: this CT600 must still be filed (CT.10)." if bridge.taxable_profit == 0 else
              "Supplementary pages are not produced; only the supported main-form boxes are shown."]

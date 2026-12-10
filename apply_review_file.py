@@ -48,4 +48,4 @@ c = edit("filing/tests/test_details.py", [
 
     def test_irmark_is_not_read_as_a_date_but_is_length_limited(self):'''),
 ], "test_receipt_text_saves")
-print("Applied." if (a or b or c) else "Already applied.")
+print("Applied." if (a or b or c) else "Already applied.")  

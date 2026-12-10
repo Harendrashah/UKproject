@@ -135,7 +135,7 @@ def calculate(request, tax_year_id):
         from .rules import rules_for
         cg = cgt(ty.start_year, res.taxable["total"], rules_for(ty.start_year).basic_limit + gross_relief,
                  totals["cgt_gains"], totals["cgt_losses"], ty.cgt_all_after_30_oct,
-                 totals["cgt_gains_res"], totals["cgt_gains_early"], totals["cgt_losses_bf"])
+                 totals["cgt_gains_res"], totals["cgt_gains_early"], totals["cgt_losses_bf"], totals["cgt_gains_badr"])
         poa = payments_on_account(ty.start_year, res.total_tax, n["class4"], totals["tax_paid"])
     except (CalcError, RulesNotLoaded) as e:
         return Response({"detail": str(e)}, status=422)
