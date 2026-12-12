@@ -403,6 +403,10 @@ function downloadCt600Word() {
   URL.revokeObjectURL(url)
 }
 const ctEdit = ref(false)
+const ctIndex = ref(0)
+const ctReturn = computed(() => (taxResult.value?.ct600_returns?.length ? taxResult.value.ct600_returns[ctIndex.value] : null) || taxResult.value?.ct600)
+const ctStored = computed(() => (ctIndex.value === 0 ? det.ct600_entries : det.ct600_entries_2) || {})
+const ctKey = computed(() => (ctIndex.value === 0 ? 'ct600_entries' : 'ct600_entries_2'))
 const ctDraft = reactive({})
 const ctMsg = ref(null)
 function ctChange(b, v) { ctDraft[b] = v }
@@ -414,22 +418,22 @@ function ctCopyDeclaration() {
   ctDraft[985] = d.role === 'director' ? 'Director' : 'Authorised agent'
   ctMsg.value = { kind: 'ok', text: 'Boxes 975, 980 and 985 filled in from the declaration on the accounts. Check them, then Save boxes. This is the person who declared the accounts; change it if someone else signs the tax return.' }
 }
-function ctStartEdit() { for (const k of Object.keys(ctDraft)) delete ctDraft[k]; Object.assign(ctDraft, det.ct600_entries); ctEdit.value = true; ctMsg.value = null }
+function ctStartEdit() { for (const k of Object.keys(ctDraft)) delete ctDraft[k]; Object.assign(ctDraft, ctStored.value); ctEdit.value = true; ctMsg.value = null }
 async function ctSave() {
   const body = {}
-  for (const k of new Set([...Object.keys(det.ct600_entries), ...Object.keys(ctDraft)])) body[k] = ctDraft[k] ?? ''
-  const r = await api(`/periods/${pid}/details`, { method: 'PUT', body: { ct600_entries: body } })
+  for (const k of new Set([...Object.keys(ctStored.value), ...Object.keys(ctDraft)])) body[k] = ctDraft[k] ?? ''
+  const r = await api(`/periods/${pid}/details`, { method: 'PUT', body: { [ctKey.value]: body } })
   if (!r.ok) { ctMsg.value = { kind: 'bad', text: r.data.detail || errText(r.data) }; return }
   fillDetails(r.data); ctEdit.value = false; ctMsg.value = { kind: 'ok', text: 'Saved.' }
 }
 const ct600Values = computed(() => {
   const out = {}
-  for (const b of (taxResult.value?.ct600?.boxes || [])) if (b.box) out[b.box] = b.value
+  for (const b of (ctReturn.value?.boxes || [])) if (b.box) out[b.box] = b.value
   return out
 })
 const ct600Info = computed(() => ({
   name: detail.value?.company?.name, number: detail.value?.company?.number, utr: detail.value?.company?.utr,
-  start: taxResult.value?.ct600?.period?.start, end: taxResult.value?.ct600?.period?.end,
+  start: ctReturn.value?.period?.start, end: ctReturn.value?.period?.end,
   attached: !!det.filing_record.hmrc_attached_at,
 }))
 const ixHtml = ref('')
@@ -477,7 +481,7 @@ function fillDetails(j) {
   det.company_secretary = j.company_secretary; det.incorporated_in = j.incorporated_in; det.wound_up = j.wound_up; det.standard = j.standard
   det.trading_status = j.trading_status; det.directors = j.directors.map(d => ({ ...d })); det.from_company = j.directors_from_company_record; det.contents = { ...j.contents }
   det.manual_status = j.manual_status; det.wording = { ...j.wording }; det.prior_period_id = j.prior_period_id; det.prior_options = j.prior_options
-  det.micro = j.micro_thresholds; det.filing_record = j.filing_record || {}; det.ct600_entries = j.ct600_entries || {}
+  det.micro = j.micro_thresholds; det.filing_record = j.filing_record || {}; det.ct600_entries = j.ct600_entries || {}; det.ct600_entries_2 = j.ct600_entries_2 || {}
   filing.ch = (det.filing_record.companies_house_accepted_at || '').slice(0, 16); filing.hmrc = (det.filing_record.hmrc_attached_at || '').slice(0, 16)
   filing.ret = (det.filing_record.hmrc_return_accepted_at || '').slice(0, 16); filing.irmark = det.filing_record.hmrc_irmark || ''; filing.receipt = det.filing_record.hmrc_receipt || ''
 }
@@ -1234,6 +1238,10 @@ onMounted(load)
             <h2>Tax return (CT600)</h2>
             <div v-if="taxResult.ct600.blocked" class="msg bad">{{ taxResult.ct600.blocked }}</div>
             <template v-else>
+              <div v-if="taxResult.ct600_returns && taxResult.ct600_returns.length > 1" style="display:flex;gap:8px;margin:6px 0;align-items:center">
+                <span class="small muted">This period is taxed as {{ taxResult.ct600_returns.length }} CT accounting periods. One CT600 for each:</span>
+                <button v-for="(rt, i) in taxResult.ct600_returns" :key="i" :class="{ primary: ctIndex === i }" :disabled="ctEdit" @click="ctIndex = i">CT600 {{ i + 1 }}: {{ fmtDate(rt.period.start) }} to {{ fmtDate(rt.period.end) }}</button>
+              </div>
               <div style="display:flex;gap:8px;margin:6px 0">
                 <button class="primary" @click="printCt600">Download PDF</button>
                 <button @click="downloadCt600Word">Download Word</button>
@@ -1242,9 +1250,9 @@ onMounted(load)
               </div>
               <div v-if="ctMsg" class="msg small" :class="ctMsg.kind">{{ ctMsg.text }}</div>
               <div v-if="ctEdit" class="msg warn small">Boxes you type here are saved as they are. They are not checked and are not used in the tax calculation, so boxes 235 to 440 above are not recalculated. The totals in boxes 470 to 528 use what you type here the next time you press Calculate tax.</div>
-              <div v-for="n in taxResult.ct600.flags" :key="n" class="msg warn small">{{ n }}</div>
+              <div v-for="n in ctReturn.flags" :key="n" class="msg warn small">{{ n }}</div>
                             <div class="paper" :class="{ skip: printTarget !== 'ct600' }">
-                <Ct600Form ref="ct600Ref" :values="ct600Values" :info="ct600Info" :entries="ctEdit ? ctDraft : det.ct600_entries" :editable="ctEdit" @change="ctChange" />
+                <Ct600Form ref="ct600Ref" :values="ct600Values" :info="ct600Info" :entries="ctEdit ? ctDraft : ctStored" :editable="ctEdit" @change="ctChange" />
               </div>
               <p class="small muted" style="margin-top:12px">Preview prepared from the saved computation. It has not been sent to HMRC. Boxes that are empty are not calculated by this system.</p>
             </template>

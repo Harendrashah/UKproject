@@ -48,29 +48,42 @@ def build_totals(entries, box_440):
     return out, notes
 
 
-def build_ct600(period, bridge, charges, turnover, entries=None):
-    if len(charges) != 1:
-        raise Ct600Error("This period is split into more than one CT accounting period. A separate CT600 is needed for each, "
-                         "and profit per CT period is not split yet, so this case is blocked.")
-    c = charges[0]
+def build_ct600(period, bridge, charges, turnover, entries=None, index=0):
+    if not 0 <= index < len(charges):
+        raise Ct600Error("There is no such CT accounting period.")
+    c = charges[index]
+    multi = len(charges) > 1
+    if multi and (bridge.losses_used or bridge.capital_allowances or bridge.balancing_charges):
+        raise Ct600Error("Losses, capital allowances and balancing charges in a period split into two CT periods are not worked out for each CT period, "
+                         "so this case is blocked.")
     d = c.as_dict()
     parts = d["parts"]
     if len(parts) > 2:
         raise Ct600Error("More than two financial-year rows are not supported on this preview, so this case is blocked.")
-    trading = bridge.adjusted_profit.quantize(TWO)
-    losses = bridge.losses_used.quantize(TWO)
+    if multi:
+        days = [(ch.end - ch.start).days + 1 for ch in charges]
+        first_turnover = (turnover * D(days[0]) / D(sum(days))).quantize(TWO)
+        turnover_here = first_turnover if index == 0 else turnover - first_turnover
+        trading = c.taxable_profits.quantize(TWO)
+        losses = D("0.00")
+        taxable_here = c.taxable_profits
+    else:
+        turnover_here = turnover
+        trading = bridge.adjusted_profit.quantize(TWO)
+        losses = bridge.losses_used.quantize(TWO)
+        taxable_here = bridge.taxable_profit
     net_trading = (trading - losses).quantize(TWO)
     m = lambda v: str(D(v).quantize(TWO))
     money = lambda box, label, v: {"box": box, "label": label, "value": m(v), "kind": "money"}
     text = lambda box, label, v: {"box": box, "label": label, "value": str(v), "kind": "text"}
     boxes = [
-        money(145, "Total turnover from trade", turnover),
+        money(145, "Total turnover from trade", turnover_here),
         money(155, "Trading profits", max(trading, D("0"))),
         money(160, "Trading losses brought forward set against trading profits", losses),
         money(165, "Net trading profits (155 minus 160)", max(net_trading, D("0"))),
         money(235, "Profits before other deductions and reliefs", max(net_trading, D("0"))),
         money(300, "Profits before qualifying donations and group relief (235 minus 295)", max(net_trading, D("0"))),
-        money(315, "Profits chargeable to Corporation Tax", bridge.taxable_profit),
+        money(315, "Profits chargeable to Corporation Tax", taxable_here),
         text(326, "Number of associated companies in this period", d["associated_companies"]),
     ]
     if any(p["method"] in ("small", "marginal") for p in parts):
@@ -96,8 +109,12 @@ def build_ct600(period, bridge, charges, turnover, entries=None):
     flags = ["Box numbers were checked against HMRC's CT600 (2026) Version 3 form. Each financial year has its own block of boxes: "
              "the first year uses 330 to 345, the second year uses 380 to 395. Deductions in boxes 240 to 290 are not entered.",
              "REVIEW: all profit is treated as trading profit. Non-trade income (e.g. bank interest) is not separated yet.",
-             "Nil or loss: this CT600 must still be filed (CT.10)." if bridge.taxable_profit == 0 else
+             "Nil or loss: this CT600 must still be filed (CT.10)." if taxable_here == 0 else
              "Supplementary pages are not produced; only the supported main-form boxes are shown."]
     flags += ["Boxes 470 to 528 are worked out from box 440 and the boxes typed by hand. A box that has not been typed counts as 0. "
               "Boxes 530 to 615 (credits, tax already paid, tax outstanding) are not worked out."] + total_notes
-    return {"form": "CT600 Version 3", "period": {"start": str(c.start), "end": str(c.end)}, "boxes": boxes, "flags": flags}
+    if multi:
+        flags.append(f"REVIEW: this is CT accounting period {index + 1} of {len(charges)}. A separate CT600 is filed for each. Profit and turnover are shared "
+                     "between the periods by the number of days in each.")
+    return {"form": "CT600 Version 3", "period": {"start": str(c.start), "end": str(c.end)}, "index": index, "count": len(charges),
+            "boxes": boxes, "flags": flags}

@@ -19,10 +19,14 @@ class Ct600Tests(SimpleTestCase):
         self.assertEqual(b[160], "20000.00"); self.assertEqual(b[165], "100000.00")
         self.assertEqual(b[315], "100000.00"); self.assertEqual(b[475], "22750.00")
 
-    def test_two_ct_periods_blocked(self):
+    def test_two_ct_periods_give_two_returns(self):
         ch = comp(d.date(2024, 4, 1), d.date(2025, 9, 30), D("100000"), 0, D("0"))
-        with self.assertRaises(Ct600Error):
-            build_ct600(None, bridge("100000", "0", "100000"), ch, D("1"))
+        first = build_ct600(None, bridge("100000", "0", "100000"), ch, D("1"), None, 0)
+        second = build_ct600(None, bridge("100000", "0", "100000"), ch, D("1"), None, 1)
+        self.assertEqual((first["index"], first["count"], second["index"]), (0, 2, 1))
+        self.assertNotEqual(first["period"], second["period"])
+        with self.assertRaises(Ct600Error):   # losses cannot be shared between the two periods yet
+            build_ct600(None, bridge("100000", "500", "99500"), ch, D("1"))
 
     def test_loss_shows_zero(self):
         ch = comp(d.date(2024, 4, 1), d.date(2025, 3, 31), D("0"), 0, D("0"))

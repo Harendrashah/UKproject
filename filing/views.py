@@ -177,9 +177,12 @@ def tax_computation(request, period_id):
     try:
         from .models import PeriodDetails
         det = PeriodDetails.objects.filter(period=period).first()
-        ct600 = build_ct600(period, bridge, charges, turnover, (det.ct600_entries if det else {}) or {})
+        stored = (det.ct600_entries if det else {}) or {}
+        ct600_returns = [build_ct600(period, bridge, charges, turnover, ct600_entries_for(stored, i), i) for i in range(len(charges))]
+        ct600 = ct600_returns[0]
     except Ct600Error as e:
         ct600 = {"blocked": str(e)}
+        ct600_returns = []
     pools = {p["pool"]: Decimal(p["closing_tax_value"]) for p in capital_result.as_dict()["pools"]} if capital_result else {}
     SavedComputation.objects.update_or_create(period=period, defaults={
         "trial_balance_version": tb.version,
@@ -190,6 +193,7 @@ def tax_computation(request, period_id):
     return Response({
         "trial_balance_version": tb.version,
         "ct600": ct600,
+        "ct600_returns": ct600_returns,
         "bridge": bridge.as_dict(),
         "capital_allowances_schedule": capital_result.as_dict() if capital_result else None,
         "computations": [c.as_dict() for c in charges],
@@ -423,6 +427,44 @@ CONTENT_OPTIONS = ["cover_sheet", "table_of_contents", "company_information", "d
 CONTENT_DEFAULTS = {"show_comparatives": True, "cover_sheet": True, "table_of_contents": True, "company_information": True,
                     "directors_report": True, "detailed_income_statement": True}
 FILING_RECORD_KEYS = ("companies_house_accepted_at", "hmrc_attached_at", "hmrc_return_accepted_at", "hmrc_irmark", "hmrc_receipt")
+def _apply_ct600_entries(cur, ent, prefix, name):
+    """Check boxes typed by hand and put them into cur. Returns an error Response, or None when all is well."""
+    if not isinstance(ent, dict):
+        return Response({"detail": f"{name} must be an object of box number and value."}, status=400)
+    for k, v in ent.items():
+        try:
+            box = int(k)
+        except (TypeError, ValueError):
+            return Response({"detail": f"{k} is not a box number."}, status=400)
+        if not 1 <= box <= 999:
+            return Response({"detail": f"Box {box} does not exist on the CT600."}, status=400)
+        if box in CT600_CALCULATED_BOXES:
+            return Response({"detail": f"Box {box} is calculated by the system and cannot be typed by hand."}, status=400)
+        if v is None:
+            v = ""
+        if not isinstance(v, str):
+            return Response({"detail": f"Box {box}: the value must be text."}, status=400)
+        v = v.strip()
+        if len(v) > 200:
+            return Response({"detail": f"Box {box}: at most 200 characters."}, status=400)
+        if re.fullmatch(r"-?\d+(\.\d+)?", v) and "." in v and len(v.split(".")[1]) > 2:
+            return Response({"detail": f"Box {box}: an amount can have at most 2 decimal places."}, status=400)
+        if v:
+            cur[prefix + str(box)] = v
+        else:
+            cur.pop(prefix + str(box), None)
+    return None
+
+
+def ct600_entries_for(entries, index):
+    """Boxes typed by hand for one CT600. The first return is stored as 'box', the second as '2:box'."""
+    entries = entries or {}
+    if index == 0:
+        return {k: v for k, v in entries.items() if ":" not in k}
+    pre = f"{index + 1}:"
+    return {k[len(pre):]: v for k, v in entries.items() if k.startswith(pre)}
+
+
 CT600_CALCULATED_BOXES = ({1, 2, 3, 30, 35, 80, 145, 155, 160, 165, 235, 300, 315, 326, 329, 430, 435, 440, 470, 475, 500, 510, 525, 526, 528} | set(range(330, 426)))
 FILING_RECORD_TEXT_KEYS = {"hmrc_irmark": 60, "hmrc_receipt": 4000}   # typed text with a maximum length, not a date and time
 
@@ -466,7 +508,8 @@ def period_details(request, period_id):
             "directors_from_company_record": saved is None,
             "contents": {k: bool((d.contents if d else {}).get(k, CONTENT_DEFAULTS.get(k, False))) for k in CONTENT_OPTIONS},
             "filing_record": {k: ((d.filing_record if d else {}) or {}).get(k, "") for k in FILING_RECORD_KEYS},
-            "ct600_entries": dict((d.ct600_entries if d else {}) or {}),
+            "ct600_entries": ct600_entries_for(d.ct600_entries if d else {}, 0),
+            "ct600_entries_2": ct600_entries_for(d.ct600_entries if d else {}, 1),
             "micro_thresholds": micro_thresholds(period.start),
         }
 
@@ -550,33 +593,13 @@ def period_details(request, period_id):
             cur[k] = str(v)
         cur["recorded_by"] = getattr(request.user, "username", "")
         vals["filing_record"] = cur
-    if "ct600_entries" in d:
-        ent = d["ct600_entries"]
-        if not isinstance(ent, dict):
-            return Response({"detail": "ct600_entries must be an object of box number and value."}, status=400)
+    if "ct600_entries" in d or "ct600_entries_2" in d:
         cur = dict((det.ct600_entries if det else {}) or {})
-        for k, v in ent.items():
-            try:
-                box = int(k)
-            except (TypeError, ValueError):
-                return Response({"detail": f"{k} is not a box number."}, status=400)
-            if not 1 <= box <= 999:
-                return Response({"detail": f"Box {box} does not exist on the CT600."}, status=400)
-            if box in CT600_CALCULATED_BOXES:
-                return Response({"detail": f"Box {box} is calculated by the system and cannot be typed by hand."}, status=400)
-            if v is None:
-                v = ""
-            if not isinstance(v, str):
-                return Response({"detail": f"Box {box}: the value must be text."}, status=400)
-            v = v.strip()
-            if len(v) > 200:
-                return Response({"detail": f"Box {box}: at most 200 characters."}, status=400)
-            if re.fullmatch(r"-?\d+(\.\d+)?", v) and "." in v and len(v.split(".")[1]) > 2:
-                return Response({"detail": f"Box {box}: an amount can have at most 2 decimal places."}, status=400)
-            if v:
-                cur[str(box)] = v
-            else:
-                cur.pop(str(box), None)
+        for name, prefix in (("ct600_entries", ""), ("ct600_entries_2", "2:")):
+            if name in d:
+                bad = _apply_ct600_entries(cur, d[name], prefix, name)
+                if bad is not None:
+                    return bad
         vals["ct600_entries"] = cur
     if "directors" in d:
         if not isinstance(d["directors"], list):
