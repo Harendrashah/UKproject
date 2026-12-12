@@ -7,7 +7,7 @@ const props = defineProps({
   editable: { type: Boolean, default: false },     // show inputs for the boxes the system does not calculate
 })
 const emit = defineEmits(['change'])
-const CALC = new Set([1, 2, 3, 30, 35, 80, 145, 155, 160, 165, 235, 300, 315, 326, 329, 430, 435, 440, 475])
+const CALC = new Set([1, 2, 3, 30, 35, 80, 145, 155, 160, 165, 235, 300, 315, 326, 329, 430, 435, 440, 470, 475, 500, 510, 525, 526, 528])
 for (let b = 330; b <= 425; b++) CALC.add(b)
 const isCalc = (b) => CALC.has(b)
 const change = (b, v, money) => emit('change', b, money ? String(v).replace(/[£,\s]/g, '') : v)
@@ -194,6 +194,45 @@ function cells(v) {
   return { pounds, pence: (c + '00').slice(0, 2).split('') }
 }
 const ticked = (b) => val(b).toUpperCase() === 'X' || val(b).toLowerCase() === 'yes'
+
+// Word export: every box with its number, description and value, as a table Word can open and edit
+const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+function shown(r) {
+  if (r.t === 'tick') return ticked(r.b) ? 'X' : ''
+  if (r.t === 'date') return dateParts(r.b).filter(Boolean).join('/')
+  const v = val(r.b)
+  return r.t === 'money' && v !== '' ? '£ ' + v : v
+}
+function toWordHtml() {
+  const i = props.info || {}
+  const tr = (b, l, v) => `<tr><td>${b === null || b === undefined ? '' : b}</td><td>${esc(l)}</td><td>${esc(v)}</td></tr>`
+  let out = `<h1>Company Tax Return (CT600)</h1><p>${esc(i.name)} - company number ${esc(i.number)} - UTR ${esc(i.utr)}</p>`
+  PAGES.forEach((page, n) => {
+    out += `<h2>Page ${n + 1}</h2>`
+    for (const s of page) {
+      out += `<h3>${esc(s.h)}</h3><table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;width:100%"><tr><th>Box</th><th>Description</th><th>Value</th></tr>`
+      for (const r of s.rows) {
+        if (r.t === 'note') out += `<tr><td></td><td colspan="2"><i>${esc(r.l)}</i></td></tr>`
+        else if (r.t === 'pair') {
+          if (r.a) out += tr(r.a, r.l, val(r.a) ? '£ ' + val(r.a) : '')
+          if (r.c) out += tr(r.c, r.l + ' (second box)', val(r.c) ? '£ ' + val(r.c) : '')
+        } else if (r.t === 'fytable') {
+          for (const y of FY) {
+            out += tr(y.fy, 'Financial year (yyyy)', val(y.fy))
+            for (const row of y.rows) {
+              out += tr(row[0], 'Amount of profit', val(row[0]) ? '£ ' + val(row[0]) : '')
+              out += tr(row[1], 'Rate of tax %', val(row[1]))
+              out += tr(row[2], 'Tax', val(row[2]) ? '£ ' + val(row[2]) : '')
+            }
+          }
+        } else out += tr(r.b, r.l, shown(r))
+      }
+      out += '</table>'
+    }
+  })
+  return out
+}
+defineExpose({ toWordHtml })
 </script>
 
 <template>

@@ -165,11 +165,14 @@ def tax_computation(request, period_id):
     except (BridgeError, TaxError, AmountError, ValueError) as e:
         return Response({"detail": f"Cannot compute: {e}"}, status=422)
 
-    # CT600 preview: turnover = sales accounts (codes starting with 4)
-    sales = [r for r in services.rows_of(tb) if str(r["code"]).startswith("4")]
+    # CT600 preview: turnover = accounts under the Turnover heading
+    sales = [r for r in services.rows_of(tb)
+             if getattr(accounts.get(str(r["code"])), "heading_frs105", None) == "turnover"]
     turnover = sum((r["credit"] - r["debit"] for r in sales), Decimal("0.00"))
     try:
-        ct600 = build_ct600(period, bridge, charges, turnover)
+        from .models import PeriodDetails
+        det = PeriodDetails.objects.filter(period=period).first()
+        ct600 = build_ct600(period, bridge, charges, turnover, (det.ct600_entries if det else {}) or {})
     except Ct600Error as e:
         ct600 = {"blocked": str(e)}
     pools = {p["pool"]: Decimal(p["closing_tax_value"]) for p in capital_result.as_dict()["pools"]} if capital_result else {}
@@ -415,7 +418,7 @@ CONTENT_OPTIONS = ["cover_sheet", "table_of_contents", "company_information", "d
 CONTENT_DEFAULTS = {"show_comparatives": True, "cover_sheet": True, "table_of_contents": True, "company_information": True,
                     "directors_report": True, "detailed_income_statement": True}
 FILING_RECORD_KEYS = ("companies_house_accepted_at", "hmrc_attached_at", "hmrc_return_accepted_at", "hmrc_irmark", "hmrc_receipt")
-CT600_CALCULATED_BOXES = ({1, 2, 3, 30, 35, 80, 145, 155, 160, 165, 235, 300, 315, 326, 329, 430, 435, 440, 475} | set(range(330, 426)))
+CT600_CALCULATED_BOXES = ({1, 2, 3, 30, 35, 80, 145, 155, 160, 165, 235, 300, 315, 326, 329, 430, 435, 440, 470, 475, 500, 510, 525, 526, 528} | set(range(330, 426)))
 FILING_RECORD_TEXT_KEYS = {"hmrc_irmark": 60, "hmrc_receipt": 4000}   # typed text with a maximum length, not a date and time
 
 

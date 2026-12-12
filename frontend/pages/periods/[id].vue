@@ -391,10 +391,29 @@ async function printPaper(target) {
 function printAccounts() { window.print() }
 function printComputation() { printPaper('comp') }
 function printCt600() { printPaper('ct600') }
+
+const ct600Ref = ref(null)
+function downloadCt600Word() {
+  const body = ct600Ref.value && ct600Ref.value.toWordHtml()
+  if (!body) return
+  const html = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>CT600</title></head><body style="font-family:Arial,sans-serif;font-size:10pt">' + body + '</body></html>'
+  const url = URL.createObjectURL(new Blob(['\ufeff', html], { type: 'application/msword' }))
+  const a = document.createElement('a')
+  a.href = url; a.download = 'ct600.doc'; a.click()
+  URL.revokeObjectURL(url)
+}
 const ctEdit = ref(false)
 const ctDraft = reactive({})
 const ctMsg = ref(null)
 function ctChange(b, v) { ctDraft[b] = v }
+function ctCopyDeclaration() {
+  const d = detail.value && detail.value.declaration
+  if (!d) { ctMsg.value = { kind: 'bad', text: 'There is no declaration on these accounts yet. Use Proceed on the Check & File tab first, or type boxes 975 to 985 by hand.' }; return }
+  ctDraft[975] = d.name
+  ctDraft[980] = String(d.declared_at || '').slice(0, 10)
+  ctDraft[985] = d.role === 'director' ? 'Director' : 'Authorised agent'
+  ctMsg.value = { kind: 'ok', text: 'Boxes 975, 980 and 985 filled in from the declaration on the accounts. Check them, then Save boxes. This is the person who declared the accounts; change it if someone else signs the tax return.' }
+}
 function ctStartEdit() { for (const k of Object.keys(ctDraft)) delete ctDraft[k]; Object.assign(ctDraft, det.ct600_entries); ctEdit.value = true; ctMsg.value = null }
 async function ctSave() {
   const body = {}
@@ -1217,14 +1236,15 @@ onMounted(load)
             <template v-else>
               <div style="display:flex;gap:8px;margin:6px 0">
                 <button class="primary" @click="printCt600">Download PDF</button>
+                <button @click="downloadCt600Word">Download Word</button>
                 <button v-if="!ctEdit" @click="ctStartEdit">Enter other boxes by hand</button>
-                <template v-else><button class="primary" @click="ctSave">Save boxes</button><button @click="ctEdit = false">Cancel</button></template>
+                <template v-else><button class="primary" @click="ctSave">Save boxes</button><button @click="ctCopyDeclaration">Fill declaration boxes</button><button @click="ctEdit = false">Cancel</button></template>
               </div>
               <div v-if="ctMsg" class="msg small" :class="ctMsg.kind">{{ ctMsg.text }}</div>
-              <div v-if="ctEdit" class="msg warn small">Boxes you type here are saved as they are. They are not checked and are not used in the tax calculation, so boxes 235 to 475 above are not recalculated.</div>
+              <div v-if="ctEdit" class="msg warn small">Boxes you type here are saved as they are. They are not checked and are not used in the tax calculation, so boxes 235 to 440 above are not recalculated. The totals in boxes 470 to 528 use what you type here the next time you press Calculate tax.</div>
               <div v-for="n in taxResult.ct600.flags" :key="n" class="msg warn small">{{ n }}</div>
                             <div class="paper" :class="{ skip: printTarget !== 'ct600' }">
-                <Ct600Form :values="ct600Values" :info="ct600Info" :entries="ctEdit ? ctDraft : det.ct600_entries" :editable="ctEdit" @change="ctChange" />
+                <Ct600Form ref="ct600Ref" :values="ct600Values" :info="ct600Info" :entries="ctEdit ? ctDraft : det.ct600_entries" :editable="ctEdit" @change="ctChange" />
               </div>
               <p class="small muted" style="margin-top:12px">Preview prepared from the saved computation. It has not been sent to HMRC. Boxes that are empty are not calculated by this system.</p>
             </template>

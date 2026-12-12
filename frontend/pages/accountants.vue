@@ -3,7 +3,7 @@ const auth = useAuth()
 const list = ref([])
 const error = ref('')
 const msg = ref(null)
-const isAdmin = computed(() => auth.user && auth.user.role === 'admin')
+const isAdmin = () => auth.value.user?.role === 'admin'
 const form = reactive({ id: null, name: '', address: '' })
 
 async function load() {
@@ -35,16 +35,16 @@ onMounted(load)
   <p class="muted">The accountants of your practice. Pick one on the Details tab of a set of accounts and the name and address are filled in.</p>
   <div v-if="error" class="msg bad">{{ error }}</div>
   <table v-if="list.length">
-    <thead><tr><th>Name</th><th>Address</th><th v-if="isAdmin"></th></tr></thead>
+    <thead><tr><th>Name</th><th>Address</th><th v-if="isAdmin()"></th></tr></thead>
     <tbody>
       <tr v-for="a in list" :key="a.id">
         <td>{{ a.name }}</td><td style="white-space:pre-line">{{ a.address }}</td>
-        <td v-if="isAdmin"><button @click="edit(a)">Edit</button> <button @click="remove(a)">Remove</button></td>
+        <td v-if="isAdmin()"><button @click="edit(a)">Edit</button> <button @click="remove(a)">Remove</button></td>
       </tr>
     </tbody>
   </table>
   <p v-else class="muted">No accountants in the list yet.</p>
-  <div v-if="isAdmin" style="max-width:520px;margin-top:20px">
+  <div v-if="isAdmin()" style="max-width:520px;margin-top:20px">
     <h2>{{ form.id ? 'Change accountant' : 'Add accountant' }}</h2>
     <label>Name</label><input v-model="form.name" maxlength="200">
     <label>Address</label><textarea v-model="form.address" rows="3" maxlength="500"></textarea>

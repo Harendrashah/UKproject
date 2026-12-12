@@ -108,13 +108,13 @@ def hicbc(start_year, adjusted_net_income, child_benefit):
                       "Which partner has the higher income, and any opt-out, are not checked."]}
 
 
-def cgt(start_year, taxable_income, basic_limit, gains, losses, all_after_30_oct=False, res_gains=D("0"), early_gains=D("0"), losses_bf=D("0"), badr_gains=D("0")):
+def cgt(start_year, taxable_income, basic_limit, gains, losses, all_after_30_oct=False, res_gains=D("0"), early_gains=D("0"), losses_bf=D("0"), badr_gains=D("0"), badr_earlier=D("0")):
     """Capital Gains Tax. gains = other assets, res_gains = residential property, early_gains = other assets sold before the
     mid-year rate change (2024-25: before 30 October 2024). Order of set-off follows HMRC's SA108 notes for 2024-25:
     losses and the annual exempt amount go against the gains with the highest rates first; the unused basic rate band is
-    used by the gains with the lowest rates first. Losses of the year are set against gains in full. Losses brought forward are used only as far as needed to bring the net gain down to the annual exempt amount. Business Asset Disposal Relief gains are taxed at the relief rate and use up the basic rate band first; earlier claims against the lifetime limit are not tracked. Not supported: carried interest.
+    used by the gains with the lowest rates first. Losses of the year are set against gains in full. Losses brought forward are used only as far as needed to bring the net gain down to the annual exempt amount. Business Asset Disposal Relief gains are taxed at the relief rate and use up the basic rate band first; earlier claims, typed in as an amount, count against the lifetime limit. Not supported: carried interest.
     taxable_income = income after the personal allowance."""
-    if min(gains, losses, res_gains, early_gains, losses_bf, badr_gains) < 0:
+    if min(gains, losses, res_gains, early_gains, losses_bf, badr_gains, badr_earlier) < 0:
         raise CalcError("Capital gains and losses cannot be negative.")
     total_gains = gains + res_gains + early_gains + badr_gains
     if total_gains == 0 and losses == 0 and losses_bf == 0:
@@ -134,8 +134,9 @@ def cgt(start_year, taxable_income, basic_limit, gains, losses, all_after_30_oct
     if badr_gains:
         if rules["badr"] is None:
             raise CalcError("No Business Asset Disposal Relief rate is saved for this tax year, so gains with the relief cannot be calculated. This case is blocked.")
-        if badr_gains > rules["badr"][1]:
-            raise CalcError(f"Gains with Business Asset Disposal Relief are above the lifetime limit of £{rules['badr'][1]:,.2f}. This case is blocked.")
+        if badr_gains + badr_earlier > rules["badr"][1]:
+            raise CalcError(f"Gains with Business Asset Disposal Relief this year (£{badr_gains:,.2f}) plus the amount already claimed in earlier years (£{badr_earlier:,.2f}) "
+                            f"are above the lifetime limit of £{rules['badr'][1]:,.2f}. This case is blocked.")
         classes.append({"name": "Business Asset Disposal Relief", "gains": badr_gains, "rates": (rules["badr"][0], rules["badr"][0])})
     if early_gains:
         if rules["early"] is None:
