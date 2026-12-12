@@ -72,6 +72,17 @@ class IncomeEntry(models.Model):
 
 
 
+class TaxPayment(models.Model):
+    """A payment of tax already made for a tax year (date and amount), typed in by hand. Nothing is sent to HMRC."""
+    tax_year = models.ForeignKey(TaxYear, on_delete=models.CASCADE, related_name="payments")
+    paid_on = models.DateField()
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    note = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["paid_on", "id"]
+
+
 class RuleSet(models.Model):
     """One row of tax rates for one kind of rule and one tax year. Edited by an Admin; the calculations read it, never a code constant."""
     kind = models.CharField(max_length=20)          # income_tax | nic | student_loan | blind_allowance | hicbc | cgt

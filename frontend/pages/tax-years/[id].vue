@@ -33,7 +33,29 @@ function exportCsv() {
 }
 const classNames = { non_savings: 'Non-savings income', savings: 'Savings interest', dividends: 'Dividends' }
 
+const payments = ref([])
+const payTotal = ref('0.00')
+const payForm = reactive({ paid_on: '', amount: '', note: '' })
+const payMsg = ref(null)
+function setPayments(d) { payments.value = d.payments; payTotal.value = d.total }
+async function loadPayments() {
+  const r = await api(`/tax-years/${id}/payments`)
+  if (r.ok) setPayments(r.data)
+}
+async function addPayment() {
+  payMsg.value = null
+  const r = await api(`/tax-years/${id}/payments`, { method: 'POST', body: { ...payForm } })
+  if (!r.ok) { payMsg.value = { kind: 'bad', text: r.data.detail || errText(r.data) }; return }
+  setPayments(r.data); payForm.paid_on = ''; payForm.amount = ''; payForm.note = ''; result.value = null
+  payMsg.value = { kind: 'ok', text: 'Payment added.' }
+}
+async function removePayment(p) {
+  if (!confirm(`Remove the payment of ${p.amount} made on ${p.paid_on}?`)) return
+  const r = await api(`/tax-years/${id}/payments/${p.id}`, { method: 'DELETE' })
+  if (r.ok) { setPayments(r.data); result.value = null }
+}
 async function load() {
+  loadPayments()
   const r = await api(`/tax-years/${id}`)
   if (!r.ok) { loadError.value = errText(r.data); return }
   detail.value = r.data; types.value = r.data.types
@@ -136,7 +158,7 @@ onMounted(load)
           <select v-model="settings.postgraduate_loan"><option :value="false">No</option><option :value="true">Yes</option></select></div>
         <div><label>Claim trading allowance?</label>
           <select v-model="settings.use_trading_allowance"><option :value="false">No</option><option :value="true">Yes</option></select></div>
-        <div><label>Payments on account already made £</label>
+        <div><label>Other payments already made, no date £</label>
           <input class="num" inputmode="decimal" v-model="settings.payments_on_account_made" placeholder="0.00"></div>
         <div><label>Blind Person's Allowance?</label>
           <select v-model="settings.blind_person"><option :value="false">No</option><option :value="true">Yes</option></select></div>
@@ -149,6 +171,26 @@ onMounted(load)
         </div>
       <div class="row" style="margin-top:12px"><button @click="saveSettings">Save settings</button></div>
       <div v-if="setMsg" class="msg" :class="setMsg.kind">{{ setMsg.text }}</div>
+    </div>
+
+    <div class="card">
+      <h2>Payments already made</h2>
+      <p class="small muted" style="margin-top:0">Each payment of tax you already made for this year, with the date and the amount (for example a payment on account on 31 January or 31 July). Typed in by hand. Nothing is sent to HMRC. The total is taken off the tax due in the calculation.</p>
+      <table v-if="payments.length">
+        <thead><tr><th>Date paid</th><th class="r">Amount</th><th>Note</th><th></th></tr></thead>
+        <tbody>
+          <tr v-for="p in payments" :key="p.id"><td>{{ p.paid_on }}</td><td class="r">{{ gbp(p.amount) }}</td><td>{{ p.note }}</td><td><button @click="removePayment(p)">Remove</button></td></tr>
+          <tr><td><b>Total</b></td><td class="r"><b>{{ gbp(payTotal) }}</b></td><td colspan="2"></td></tr>
+        </tbody>
+      </table>
+      <p v-else class="small muted">No payments added yet.</p>
+      <div class="grid">
+        <div><label>Date paid</label><input type="date" v-model="payForm.paid_on"></div>
+        <div><label>Amount £</label><input class="num" inputmode="decimal" v-model="payForm.amount" placeholder="0.00"></div>
+        <div><label>Note (optional)</label><input v-model="payForm.note" maxlength="200" placeholder="First payment on account"></div>
+      </div>
+      <div class="row" style="margin-top:12px"><button class="primary" @click="addPayment">Add payment</button></div>
+      <div v-if="payMsg" class="msg" :class="payMsg.kind">{{ payMsg.text }}</div>
     </div>
 
     <div class="card">

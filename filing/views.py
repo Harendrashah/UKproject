@@ -156,6 +156,11 @@ def tax_computation(request, period_id):
             capital_result = compute_capital_allowances(
                 period.start, period.end, associated=assoc, **parse_capital_input(d["capital"]))
             ca, bc = capital_result.total_allowances, capital_result.balancing_charges
+        from .tax import split_into_ct_periods
+        if len(split_into_ct_periods(period.start, period.end)) > 1 and (ca or bc or losses or dist):
+            raise TaxError("this period is longer than 12 months, so it is taxed as two accounting periods. Capital allowances, balancing charges, "
+                           "losses brought forward and exempt distributions have to be worked out for each of the two periods on their own, and that is "
+                           "not built, so this case is blocked. Leave those boxes at 0, or split the accounts into two periods.")
         accounts = {a.code: a for a in Account.objects.all()}
         bridge = build_bridge(services.rows_of(tb), accounts, ca, losses, d.get("overrides"),
                               balancing_charges=bc)

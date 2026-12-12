@@ -141,7 +141,7 @@ def calculate(request, tax_year_id):
         return Response({"detail": str(e)}, status=422)
     it_balance = res.total_tax - res.tax_paid
     sl_due = sl["total"] - sl["already_deducted"]
-    already_poa = ty.payments_on_account_made
+    already_poa = ty.payments_on_account_made + _payments_total(ty)
     total_due = it_balance + n["class4"] + n["class2"] + sl_due + hc["charge"] + cg["tax"]
     out["property"] = ({k: str(v) if isinstance(v, D) else v for k, v in prop.items()} if prop else None)
     out["gross_relief"] = str(gross_relief)
@@ -171,6 +171,55 @@ def calculate(request, tax_year_id):
         ty.save(update_fields=["cgt_loss_carried_forward"])
     out["total_liability"] = str(money(total_due))
     out["payments_on_account_made"] = str(already_poa)
+    out["payments"] = _payment_rows(ty)
     out["balancing_payment"] = str(money(total_due - already_poa))
     out["next_year_poa"] = {k: (str(v) if isinstance(v, D) else v) for k, v in poa.items()}
     return Response(out)
+
+
+def _payment_rows(ty):
+    return [{"id": p.id, "paid_on": p.paid_on.isoformat(), "amount": str(p.amount), "note": p.note} for p in ty.payments.all()]
+
+
+def _payments_total(ty):
+    return sum((p.amount for p in ty.payments.all()), Decimal("0.00"))
+
+
+@api_view(["GET", "POST"])
+@parser_classes([JSONParser])
+def payments_list(request, tax_year_id):
+    """Payments of tax already made for this tax year: a date and an amount each."""
+    import datetime
+    from filing.checks import AmountError, parse_amount
+    from .models import TaxPayment
+    ty = get_object_or_404(TaxYear, pk=tax_year_id)
+    if request.method == "POST":
+        d = request.data
+        try:
+            paid_on = datetime.date.fromisoformat(str(d.get("paid_on", "")))
+        except ValueError:
+            return Response({"detail": "Enter the date the payment was made, for example 2026-01-31."}, status=400)
+        if not (datetime.date(2015, 1, 1) <= paid_on <= datetime.date(2035, 12, 31)):
+            return Response({"detail": "That date looks wrong. Check the year."}, status=400)
+        try:
+            amount = parse_amount(d.get("amount"))
+        except AmountError as e:
+            return Response({"detail": f"Amount: {e}"}, status=400)
+        if amount <= 0 or amount >= Decimal("1e12"):
+            return Response({"detail": "The amount paid must be more than 0."}, status=400)
+        note = str(d.get("note") or "").strip()
+        if len(note) > 200:
+            return Response({"detail": "The note can be at most 200 characters."}, status=400)
+        TaxPayment.objects.create(tax_year=ty, paid_on=paid_on, amount=amount, note=note)
+    return Response({"payments": _payment_rows(ty), "total": str(_payments_total(ty)),
+                     "undated_total": str(ty.payments_on_account_made)})
+
+
+@api_view(["DELETE"])
+def payment_delete(request, tax_year_id, payment_id):
+    from .models import TaxPayment
+    p = get_object_or_404(TaxPayment, pk=payment_id, tax_year_id=tax_year_id)
+    p.delete()
+    ty = get_object_or_404(TaxYear, pk=tax_year_id)
+    return Response({"payments": _payment_rows(ty), "total": str(_payments_total(ty)),
+                     "undated_total": str(ty.payments_on_account_made)})
